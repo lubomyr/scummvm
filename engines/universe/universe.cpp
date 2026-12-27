@@ -46,12 +46,13 @@ enum {
 };
 
 static const Common::KeyCode kKeyCodes[] = {
-	Common::KEYCODE_UP, Common::KEYCODE_DOWN, Common::KEYCODE_LEFT, Common::KEYCODE_RIGHT
+	Common::KEYCODE_UP, Common::KEYCODE_DOWN, Common::KEYCODE_LEFT, Common::KEYCODE_RIGHT,
+	Common::KEYCODE_q, Common::KEYCODE_ESCAPE
 };
 
 UniverseEngine::UniverseEngine(OSystem *syst, const ADGameDescription *gameDesc) : Engine(syst),
 	_gameDescription(gameDesc), _randomSource("Universe"), _logic(nullptr), _sceneNum(0), _nextScene(0), _waiting(0),
-	_loadStream(nullptr), _loadScene(0), _loadVersion(0), _wearsSuit(false), _gameOver(),
+	_loadStream(nullptr), _loadScene(0), _loadVersion(0), _wearsSuit(false), _gameFrameEnd(0), _gameOver(),
 	_leftClick(false), _rightClick(false),
 	_objects(this), _music(_mixer), _walker(this), _text(_exe), _interface(this), _terminal(this) {
 	memset(_vars, 0, sizeof(_vars));
@@ -351,6 +352,8 @@ bool UniverseEngine::loadScene(int num) {
 	setVarLong(kVarWaypoints, 0);
 	setVar(kVarTargetDepth, -1);
 	setVar(kVarScaleDepth, -1);
+	setVar(kVarForcedX, 0);
+	setVar(kVarForcedY, 0);
 	setVarLong(kVarObjectList, _scene.headerLong(0x18));
 	setVarLong(kVarBehindAreas, _scene.headerLong(0x5e));
 	setVarLong(kVarTriggers, _scene.headerLong(0x66));
@@ -755,6 +758,19 @@ void UniverseEngine::waitFrames(int frames) {
 	}
 	--_waiting;
 	clearInput();
+}
+
+bool UniverseEngine::showGameFrame() {
+	++_waiting;
+	clearInput();
+	present();
+	_gameFrameEnd = MAX(MIN(_gameFrameEnd, g_system->getMillis()) + 20, g_system->getMillis());
+	do {
+		pollEvents();
+		g_system->delayMillis(2);
+	} while (!interrupted() && g_system->getMillis() < _gameFrameEnd);
+	--_waiting;
+	return !interrupted() && !_nextScene && !keyDown(kKeyQuit) && !keyDown(kKeyEscape);
 }
 
 bool UniverseEngine::waitForClick(int frames) {

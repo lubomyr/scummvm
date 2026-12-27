@@ -707,7 +707,7 @@ void Interface::finishSentence() {
 
 /** Walk to the mouse, and run if it is far */
 void Interface::walkToTarget(uint32 routine) {
-	_vm->_walker.walkTo(_vm->mouse());
+	_vm->_walker.walkTo(_vm->mouse(), true);
 	const int distance = Walker::distance(Common::Point(_vm->getVar(kVarHeroScreenX), _vm->getVar(kVarHeroScreenY)), _vm->_walker.goal());
 	if (distance >= kRunDistance)
 		_vm->_walker.run();

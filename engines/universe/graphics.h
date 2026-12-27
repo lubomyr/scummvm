@@ -69,6 +69,8 @@ public:
 	LinePalette();
 	/** Returns the position after the palette data, or 0 if it is not valid */
 	uint32 load(const ByteArray &data, uint32 offset, const Graphics::PixelFormat &format);
+	/** Use the same few colors on every line */
+	void setColors(const uint16 *colors, int count, const Graphics::PixelFormat &format);
 	uint32 get(int line, byte color) const { return _colors[line][color & (kColorCount - 1)]; }
 };
 

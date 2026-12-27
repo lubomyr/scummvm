@@ -272,14 +272,17 @@ void ObjectManager::updateHero() {
 	const int depth = _vm->getVar(kVarHeroDepth);
 	const int level = _vm->heroScaleLevel();
 	scaleHero(level);
+	// Like in the original, the hero keeps his last height for poses that are not scaled
+	if (obj.hasFlag(Object::kIsHero) || !_heroHeight)
+		_heroHeight = _heroFrame.height;
 	updateHeroEffect();
 
 	obj.set(Object::kX, _vm->getVar(kVarHeroX));
 	obj.set(Object::kDepth, depth);
 
 	// Move the feet towards the vanishing point
-	const int feet = _vm->projectY(_vm->getVar(kVarHeroY) + (_vm->readLong(0x58a8 + level * 4) ? 48 : _heroFrame.height), depth);
-	obj.set(Object::kY, feet - _heroFrame.height);
+	const int feet = _vm->projectY(_vm->getVar(kVarHeroY) + (_vm->readLong(0x58a8 + level * 4) ? 48 : _heroHeight), depth);
+	obj.set(Object::kY, feet - _heroHeight);
 
 	_vm->setVar(kVarHeroFeetX, obj.get(Object::kX) + 20);
 	_vm->setVar(kVarHeroFeetY, feet);

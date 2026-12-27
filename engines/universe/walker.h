@@ -80,8 +80,10 @@ private:
 	Common::Point trace(const Common::Point &from, const Common::Point &to, bool stopWhenBlocked) const;
 	Common::Point rotate(const Common::Point &vector, int angle) const;
 
-	void setTarget(const Common::Point &target);
+	void setTarget(const Common::Point &target) { setTarget(target, target.y); }
+	void setTarget(const Common::Point &target, int clickY);
 	bool startWaypoints(int clickY);
+	Common::Point freePlace(const Common::Point &pos, const Common::Rect &area) const;
 	bool followWaypoints();
 	void findRoute();
 	bool findExactRoute();
@@ -105,7 +107,8 @@ public:
 	void click(const Common::Point &pos) { _click = pos; _clicked = true; }
 	void setKeyDirection(int direction) { _keyDirection = direction; }
 	/** Go to a place without the control of the player */
-	void walkTo(const Common::Point &pos);
+	/** Scenes can force clicks to a line where the hero has to stay */
+	void walkTo(const Common::Point &pos, bool isClick = false);
 	void run() { _running = _keepRunning = true; }
 	bool busy() const { return _needRoute || _following; }
 	/** The place to go to, before looking for free ground */

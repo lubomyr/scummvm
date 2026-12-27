@@ -76,6 +76,7 @@ private:
 	Object *_lastSpawned;
 	uint32 _heroUpdate;
 	Frame _heroFrame;	// Current frame of the hero, scaled for its depth
+	int _heroHeight;
 
 	void updateHero();
 	void updateHeroDepth();
@@ -98,7 +99,7 @@ private:
 public:
 	enum { kEffectFlash = 0x5256, kEffectDissolve = 0x529a };	// Boris is hit
 
-	ObjectManager(UniverseEngine *vm) : _vm(vm), _lastSpawned(nullptr), _heroUpdate(0) {}
+	ObjectManager(UniverseEngine *vm) : _vm(vm), _lastSpawned(nullptr), _heroUpdate(0), _heroHeight(0) {}
 
 	Object &hero() { return _objects[0]; }
 	Object *get(int num) { return num >= 0 && num < kObjectCount ? &_objects[num] : nullptr; }

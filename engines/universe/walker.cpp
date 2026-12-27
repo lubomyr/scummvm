@@ -149,7 +149,7 @@ Common::Point Walker::rotate(const Common::Point &vector, int angle) const {
 	return Common::Point((vector.x * cosine + vector.y * sine) >> 16, (vector.y * cosine - vector.x * sine) >> 16);
 }
 
-void Walker::setTarget(const Common::Point &target) {
+void Walker::setTarget(const Common::Point &target, int clickY) {
 	_target = _goal = target;
 	_targetBlocked = isBlocked(target);
 
@@ -158,7 +158,7 @@ void Walker::setTarget(const Common::Point &target) {
 	_lastCell = cell;
 	_needRoute = true;
 	_exactRoute = false;
-	startWaypoints(target.y);
+	startWaypoints(clickY);
 }
 
 /** Scenes define waypoints between areas that are hard to find a route for */
@@ -583,7 +583,24 @@ void Walker::step(Object &hero, int direction) {
 	}
 }
 
-void Walker::walkTo(const Common::Point &pos) {
+/** Exits may be behind an obstacle for the most part. The original then stops the hero far away from them */
+Common::Point Walker::freePlace(const Common::Point &pos, const Common::Rect &area) const {
+	Common::Point best = pos;
+	int bestDistance = isBlocked(pos) ? 1000 : 0;
+	for (int y = MAX<int>(area.top, 0); y <= MIN<int>(area.bottom, kScreenHeight - 1); ++y) {
+		for (int x = MAX<int>(area.left, 0); x <= MIN<int>(area.right, kScreenWidth - 1); ++x) {
+			const Common::Point place(x, y);
+			const int current = distance(place, pos);
+			if (current < bestDistance && !isBlocked(place)) {
+				best = place;
+				bestDistance = current;
+			}
+		}
+	}
+	return best;
+}
+
+void Walker::walkTo(const Common::Point &pos, bool isClick) {
 	_finalRoute = false;
 	Common::Point target(pos.x + (_vm->getVar(kVarScrollX) & 15), pos.y + (_vm->getVar(kVarScrollY) & 15));
 	// Only scenes with more screens below have exits there
@@ -592,7 +609,12 @@ void Walker::walkTo(const Common::Point &pos) {
 	// The hero stops up to two lines early, which must not keep him from an exit at the edge
 	if (target.y == kScreenHeight - 1)
 		target.y += 2;
-	setTarget(target);
+	const int clickY = target.y;
+	if (isClick && _vm->getVar(kVarForcedX))
+		target.x = _vm->getVar(kVarForcedX) + (_vm->getVar(kVarScrollX) & 15);
+	if (isClick && _vm->getVar(kVarForcedY))
+		target.y = _vm->getVar(kVarForcedY) + (_vm->getVar(kVarScrollY) & 15);
+	setTarget(target, clickY);
 }
 
 bool Walker::arrived() const {
@@ -659,8 +681,10 @@ void Walker::update(Object &hero) {
 		return;
 
 	if (!followWaypoints() && clicked) {
-		_exitClicked = _vm->findExit(_click, _clickedExit);
-		walkTo(_click);
+		// Exits below the picture belong to its last lines, too
+		_exitClicked = _vm->findExit(_click, _clickedExit) || (_click.y >= kScreenHeight - 8 && _click.y < kScreenHeight
+			&& _vm->findExit(Common::Point(_click.x, kScreenHeight + 8), _clickedExit));
+		walkTo(_exitClicked ? freePlace(_click, _clickedExit) : _click, true);
 	}
 	followRoute();
 	if (!acting || busy() || _vm->getVarByte(kVarOnWaypoints))

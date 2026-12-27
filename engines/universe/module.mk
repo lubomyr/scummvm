@@ -1,6 +1,7 @@
 MODULE := engines/universe
 
 MODULE_OBJS = \
+	arcade.o \
 	console.o \
 	graphics.o \
 	interface.o \

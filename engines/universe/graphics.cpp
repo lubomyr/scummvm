@@ -156,6 +156,13 @@ LinePalette::LinePalette() {
 	memset(_colors, 0, sizeof(_colors));
 }
 
+void LinePalette::setColors(const uint16 *colors, int count, const Graphics::PixelFormat &format) {
+	for (int y = 0; y < kScreenHeight; ++y) {
+		for (int i = 0; i < count && i < kColorCount; ++i)
+			_colors[y][i] = format.RGBToColor(((colors[i] >> 8) & 15) * 17, ((colors[i] >> 4) & 15) * 17, (colors[i] & 15) * 17);
+	}
+}
+
 uint32 LinePalette::load(const ByteArray &data, uint32 offset, const Graphics::PixelFormat &format) {
 	uint16 colors[32] = { 0 };
 

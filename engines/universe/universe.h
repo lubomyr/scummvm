@@ -54,6 +54,8 @@ enum Variable {
 	kVarHeroScreenX = 106,
 	kVarHeroScreenY = 108,
 	kVarForcedDirection = 114,
+	kVarForcedX = 122,		// Clicks lead the hero to this column if not 0
+	kVarForcedY = 124,		// The same for the line
 	kVarDirection = 116,
 	kVarCursorTimer = 118,
 	kVarMusicOverride = 132,	// Tune for this scene if not 0, set by entrances
@@ -125,7 +127,7 @@ enum {
 
 class UniverseEngine : public Engine {
 public:
-	enum Key { kKeyUp, kKeyDown, kKeyLeft, kKeyRight, kKeyCount };
+	enum Key { kKeyUp, kKeyDown, kKeyLeft, kKeyRight, kKeyQuit, kKeyEscape, kKeyCount };
 
 private:
 	const ADGameDescription *_gameDescription;
@@ -142,6 +144,7 @@ private:
 	int _loadScene;
 	int _loadVersion;
 	bool _wearsSuit;
+	uint32 _gameFrameEnd;
 	struct GameOver {
 		int text;	// 0 while Boris is alive
 		uint32 definition;
@@ -238,11 +241,15 @@ public:
 	bool leftButtonDown() const;
 	bool keyDown(Key key) const { return _keys[key]; }
 	bool rightClicked() const { return _rightClick; }
+	/** Whether another scene follows after this frame */
+	bool isLeaving() const { return _nextScene != 0; }
 	/** Stop waiting, as the program ends or a game was loaded */
 	bool interrupted() const { return shouldQuit() || _loadStream; }
 	void clearInput() { _leftClick = _rightClick = false; }
 	/** Wait while the picture stands still. The time is in 1/50 seconds */
 	void waitFrames(int frames);
+	/** Show the picture of a game in the game for 1/50 seconds. Returns false if the player leaves the game */
+	bool showGameFrame();
 	/** Returns false if the player did not click in time. There is no limit for negative times */
 	bool waitForClick(int frames = -1);
 

@@ -21,6 +21,7 @@
 
 #include "common/ptr.h"
 #include "common/textconsole.h"
+#include "universe/arcade.h"
 #include "universe/logic.h"
 #include "universe/objects.h"
 #include "universe/starmap.h"
@@ -3101,25 +3102,33 @@ bool SceneLogic::isIdle(uint32 heroUpdate) const {
 
 /** The sky turns around the Wheelworld. The stars are only visible where the background is empty */
 class TurningStars {
+public:
+	enum Place {
+		kSpace,
+		kDock,		// They turn around a point below the picture
+		kStreet		// Only in a corner of the picture
+	};
+	enum { kDockHeight = 120 };
+
 private:
 	enum { kCount = 100, kColor = 25, kSines = 0xfb82, kCosines = 0xfc82, kSteps = 512 };
 	UniverseEngine *_vm;
-	const bool _fromDock;	// They turn around a point below the picture
+	const Place _place;
 	int _x[kCount], _y[kCount];
 	int _angle;
 
 	int randomCoordinate() {
 		const int value = _vm->getRandomNumber(0xffff);
-		if (_fromDock)
+		if (_place == kDock)
 			return value & 0x100 ? -(value & 255) - 100 : (value & 255) + 100;
+		if (_place == kStreet)
+			return value & 0x100 ? -(value & 255) : value & 255;
 		const int distance = (value + 200) & 504;
 		return value & 0x200 ? -distance : distance;
 	}
 
 public:
-	enum { kDockHeight = 120 };
-
-	TurningStars(UniverseEngine *vm, bool fromDock = false) : _vm(vm), _fromDock(fromDock), _angle(0) {
+	TurningStars(UniverseEngine *vm, Place place = kSpace) : _vm(vm), _place(place), _angle(0) {
 		for (int i = 0; i < kCount; ++i) {
 			_x[i] = randomCoordinate();
 			_y[i] = randomCoordinate();
@@ -3128,18 +3137,29 @@ public:
 
 	void draw() {
 		const int sine = (int16)_vm->readWord(kSines + _angle * 2), cosine = (int16)_vm->readWord(kCosines + _angle * 2);
-		const int height = _fromDock ? (int)kDockHeight : (int)kScreenHeight;
+		Common::Rect area(kScreenWidth, kScreenHeight);
+		if (_place == kDock)
+			area.bottom = kDockHeight;
+		else if (_place == kStreet)
+			area = Common::Rect(1, 2, 136, 128);
 		for (int i = 0; i < kCount; ++i) {
 			int x = (_x[i] * cosine + _y[i] * sine) >> 16, y = (_y[i] * cosine - _x[i] * sine) >> 16;
-			if (_fromDock) {
+			if (_place == kDock) {
 				x += kScreenWidth / 2;
 				y -= 110;
+			} else if (_place == kStreet) {
+				x += 40;
+				y += 100;
 			}
-			if (x < 0 || x >= kScreenWidth || y < 0 || y >= height)
+			if (!area.contains(x, y))
 				continue;
 			const int pos = y * kScreenWidth + x;
-			if (!_vm->_background._pixels[pos])
+			if (_place == kStreet) {
+				if (!_vm->_background._farMask[pos])
+					_vm->_canvas[pos] |= kColor;
+			} else if (!_vm->_background._pixels[pos]) {
 				_vm->_canvas[pos] = kColor;
+			}
 		}
 		_angle = (_angle + 1) % kSteps;
 	}
@@ -3722,7 +3742,7 @@ private:
 	}
 
 public:
-	Scene16(UniverseEngine *vm) : SceneLogic(vm), _map(vm), _stars(vm, true), _snorglat(nullptr), _beacon(nullptr), _droid(nullptr), _watching(false) {}
+	Scene16(UniverseEngine *vm) : SceneLogic(vm), _map(vm), _stars(vm, TurningStars::kDock), _snorglat(nullptr), _beacon(nullptr), _droid(nullptr), _watching(false) {}
 
 	void drawBehindObjects() override {
 		if (hasStars() && !_watching)
@@ -4223,6 +4243,902 @@ public:
 	}
 };
 
+/** The Wheelstreet. Boris arrives on a platform high above it, and the elevator does not work well */
+class Scene18 : public SceneLogic {
+private:
+	enum {
+		kFlagHasFlask = 65, kFlagElevatorDown = 70, kFlagCableFixed = 71, kFlagRobot = 78, kFlagRobotArrived = 148,
+		kFlask = 0xe874, kIdCard = 0xe8f4, kCable = 0xe854,
+		kElevatorFrame = 156, kPlatformDepth = 56, kPlatformY = 4,
+		kCounter = Object::kPathXRepeat, kWaitCounter = Object::kPathYRepeat, kTargetFlags = 22, kActionNum = 60,
+		kUseItem = 0x855c,
+
+		// Actions
+		kClimbUp = 2, kClimbDown = 3, kJumpDown = 5,
+
+		// The hole in the platform where the elevator is
+		kGapLeft = 16, kGapTop = 61, kGapWidth = 32, kGapHeight = 4,
+
+		// Memory of the scene
+		kFireIsOut = 0x780a4, kSavedMask = 0x780a6, kFloorHotspots = 0x78f46,
+		kRobot = 0x7884c, kRobotWaits = 0x786d0, kElevatorFalls = 0x7827c, kDroidLeaves = 0x7860a
+	};
+
+	TurningStars _stars;
+
+	void openGap() {
+		uint32 mask = 0;
+		for (int x = 0; x < kGapWidth; ++x)
+			mask = (mask << 1) | _vm->_background._walkMask[kGapTop * kScreenWidth + kGapLeft + x];
+		_vm->writeLong(kSavedMask, mask);
+		setGap(0);
+	}
+
+	void closeGap() { setGap(_vm->readLong(kSavedMask)); }
+
+	void setGap(uint32 mask) {
+		for (int y = kGapTop; y < kGapTop + kGapHeight; ++y) {
+			for (int x = 0; x < kGapWidth; ++x)
+				_vm->_background._walkMask[y * kScreenWidth + kGapLeft + x] = (mask >> (kGapWidth - 1 - x)) & 1;
+		}
+	}
+
+	/** With the cable Boris can jump down to the street */
+	void allowJump() {
+		_vm->writeByte(kFloorHotspots + 18, 2);
+		_vm->writeByte(kFloorHotspots + 40, 2);
+	}
+
+	void arriveAtPlatform() {
+		_vm->setVar(kVarScaleDepth, 54);
+		_vm->setVar(kVarForcedY, 62);
+		openGap();
+		if (!_vm->testFlag(kFlagElevatorDown))
+			return;
+
+		closeGap();
+		Object *elevator = _vm->_objects.findByFrame(kElevatorFrame);
+		if (!elevator)
+			return;
+		elevator->set(Object::kY, 93);
+		elevator->setLong(Object::kScript, 0);
+		elevator->setLong(Object::kUpdate, 0);
+		elevator->setByte(kTargetFlags, elevator->getByte(kTargetFlags) | 2);
+		if (_vm->testFlag(kFlagCableFixed)) {
+			elevator->set(kActionNum, kJumpDown);
+			_vm->_objects.spawn(0x7882a, 55, 95);
+			allowJump();
+		}
+	}
+
+	/** For all entrances */
+	void prepare() {
+		_vm->setFlag(_vm->_interface.hasItem(kFlask) ? (int)kFlagHasFlask : -(int)kFlagHasFlask);
+		if (_vm->testFlag(kFlagRobotArrived)) {
+			Object *robot = _vm->_objects.spawn(kRobot, 11, 46);
+			if (robot) {
+				robot->setLong(Object::kUpdate, kRobotWaits);
+				robot->set(Object::kSpeedX, 0);
+			}
+			_vm->setVar(kVarMusicOverride, 9);
+		} else if (_vm->testFlag(kFlagRobot)) {
+			_vm->_objects.spawn(kRobot, -8, 46);
+			_vm->setVar(kVarMusicOverride, 9);
+		}
+	}
+
+	void updateElevator(Object &elevator) {
+		if (_vm->getVar(kVarHeroY) != kPlatformY)
+			return;
+		if (_vm->getVar(kVarHeroX) + 8 < elevator.get(Object::kX)) {
+			elevator.set(kCounter, 0);
+			return;
+		}
+		elevator.set(kCounter, elevator.get(kCounter) + 1);
+		if (elevator.get(kCounter) < 16)
+			return;
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		elevator.setLong(Object::kUpdate, kElevatorFalls);
+		closeGap();
+	}
+
+	/** It goes down with Boris and explodes on the way */
+	void lowerElevator(Object &elevator) {
+		enum { kLowest = 41 };
+		elevator.set(kCounter, elevator.get(kCounter) + 1);
+		if (elevator.get(kCounter) < 4)
+			return;
+		_vm->setVar(kVarHeroY, _vm->getVar(kVarHeroY) + 1);
+		elevator.set(Object::kY, _vm->getVar(kVarHeroFeetY) - 4);
+		if (_vm->getVar(kVarHeroY) < kLowest)
+			return;
+		elevator.setLong(Object::kUpdate, 0);
+		elevator.setLong(Object::kScript, 0);
+		elevator.setLong(Object::kPathY, 0x7892a);
+		elevator.setLong(Object::kPathYRepeat, 0);
+		_vm->setVarLong(kVarHeroPathY + 4, 0x78964);
+		_vm->setVarLong(kVarHeroPathY, 0);
+		_vm->_objects.spawn(0x787ae, elevator.get(Object::kX) - 6, elevator.get(Object::kY));
+		_vm->setFlag(kFlagElevatorDown);
+		_vm->setVar(kVarForcedY, 93);
+	}
+
+	void setPlatformDepth() {
+		_vm->setVar(kVarScaleDepth, kPlatformDepth);
+		_vm->setVar(kVarHeroDepth, kPlatformDepth);
+	}
+
+	void refuseAction(int text) {
+		_vm->restoreHeroUpdate();
+		_vm->_interface.flashCursor(3);
+		_vm->_interface.showText(text);
+		_vm->setVarByte(kVarInputBlocked, 0);
+	}
+
+	/** The player uses the cable, or jumps */
+	void useElevator() {
+		enum { kTextCannotJump = 52, kTextCannotUse = 65 };
+		setPlatformDepth();
+		if (_vm->getVarLong(kVarIcon) == kUseItem) {
+			if ((int16)_vm->getVar(kVarHeroY) <= 40)
+				refuseAction(kTextCannotUse);
+		} else if (_vm->getVar(kVarHeroY) == kPlatformY && _vm->testFlag(kFlagElevatorDown)) {
+			_vm->_interface.runAction(kJumpDown);
+		} else {
+			refuseAction(kTextCannotJump);
+		}
+	}
+
+	void updateRobot(Object &robot) {
+		robot.set(kWaitCounter, robot.get(kWaitCounter) + 1);
+		if (robot.get(kWaitCounter) < 250)
+			return;
+		robot.set(Object::kSpeedX, 1);
+		if ((int16)_vm->_objects.hero().get(Object::kX) + 8 < (int16)robot.get(Object::kX)) {
+			catchBoris();
+			return;
+		}
+		robot.set(kCounter, robot.get(kCounter) + 1);
+		if (robot.get(kCounter) < 25)
+			return;
+		robot.set(Object::kSpeedX, 0);
+		robot.setLong(Object::kUpdate, kRobotWaits);
+		_vm->setFlag(kFlagRobotArrived);
+	}
+
+	void catchBoris() {
+		// Otherwise it would catch him at once when the player tries again
+		_vm->setFlag(-kFlagRobotArrived);
+		_vm->gameOver(0x8045, 0x7886a, 59, 92);
+	}
+
+public:
+	Scene18(UniverseEngine *vm) : SceneLogic(vm), _stars(vm, TurningStars::kStreet) {}
+
+	void drawBehindObjects() override { _stars.draw(); }
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		case 0x780dc:
+			arriveAtPlatform();
+			prepare();
+			return true;
+		case 0x780ec:
+			prepare();
+			return true;
+		case 0x7865c:
+			if (_vm->testFlag(kFlagRobot))
+				catchBoris();
+			else
+				_vm->changeScene(17, 3);
+			return true;
+
+		// The elevator
+		case 0x78228:
+			updateElevator(*obj);
+			return true;
+		case kElevatorFalls:
+			lowerElevator(*obj);
+			return true;
+		case 0x786e0:
+			_vm->setVarByte(kVarInputBlocked, 0);
+			_vm->queueSpeechDelayed(72, 0x79292);
+			return true;
+		case 0x784e0:
+			useElevator();
+			return true;
+		case 0x784d2:
+			setPlatformDepth();
+			return true;
+		case 0x7859a:
+			_vm->setFlag(kFlagCableFixed);
+			_vm->_interface.dropItem(kCable);
+			allowJump();
+			_vm->queueSpeech(73, 0x79296);
+			return true;
+		case 0x784ce:
+			_vm->queueSpeech(74, 0x7929a);
+			setPlatformDepth();
+			return true;
+		case 0x78574:
+			if (_vm->testFlag(kFlagCableFixed))
+				_vm->_interface.runAction(kClimbDown);
+			return true;
+		case 0x7858e:
+			_vm->_interface.runAction(kClimbUp);
+			return true;
+
+		// The droid puts out the fire
+		case 0x784c8:
+			_vm->queueSpeech(75, 0x7929e);
+			setPlatformDepth();
+			return true;
+		case 0x784ac:
+			if (_vm->readByte(kFireIsOut))
+				obj->set(Object::kFrame, -1);
+			obj->set(kCounter, (obj->get(kCounter) + 1) & 7);
+			if (!obj->get(kCounter))
+				obj->set(Object::kY, obj->get(Object::kY) + 8);
+			return true;
+		case 0x785cc:
+			obj->set(kCounter, (obj->get(kCounter) + 1) & 3);
+			if (obj->get(kCounter))
+				return true;
+			obj->set(Object::kSpeedY, obj->get(Object::kSpeedY) + 1);
+			if ((int16)obj->get(Object::kSpeedY) < 5)
+				return true;
+			obj->set(Object::kSpeedY, 0);
+			obj->setLong(Object::kPathX, 0x78d2c);
+			obj->setLong(Object::kPathXRepeat, 0);
+			obj->setLong(Object::kPathY, 0x78d42);
+			obj->setLong(Object::kPathYRepeat, 0);
+			obj->setLong(Object::kUpdate, kDroidLeaves);
+			return true;
+		case kDroidLeaves:
+			if (!obj->getLong(Object::kPathX) && !obj->getLong(Object::kPathY))
+				obj->set(Object::kFrame, -1);
+			return true;
+
+		// The tramp takes the flask and gives his card
+		case 0x78618:
+			if (_vm->_interface.hasItem(kFlask)) {
+				_vm->_interface.dropItem(kFlask);
+				_vm->_interface.addItem(kIdCard, _vm->readLong(kIdCard - 4));
+				_vm->setFlag(-kFlagHasFlask);
+			}
+			return true;
+
+		// The robot that has followed Boris
+		case 0x7868a:
+			updateRobot(*obj);
+			return true;
+		case kRobotWaits:
+			if ((int16)_vm->_objects.hero().get(Object::kX) + 7 <= (int16)obj->get(Object::kX))
+				catchBoris();
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The Kaleev Way. The street has two halves with a picture each */
+class Scene19 : public SceneLogic {
+private:
+	enum {
+		kFlagHealerHere = 61, kFlagTerminalUsed = 76, kFlagHandReturned = 77, kFlagRobot = 78,
+		kHand = 0xe894, kHealersGift = 0xea34, kTerminalItem = 0xe994,
+
+		// Positions after the block of the scene
+		kLeftPicture = 2350, kLeftAnimations = 39970,
+		kRightPalette = 46932, kRightPicture = 49356, kRightAnimations = 86338,
+		kGuardSprites = 91924, kHealerSprites = 107492,
+		// Their first frames
+		kHealerFrames = 117, kGuardFrames = 136,
+
+		// Memory of the scene
+		kHealer = 0x780b6, kIsRight = 0x780ba, kHealerPlaced = 0x780bc,
+
+		kLeaveStreet = 0x78616
+	};
+
+	bool isRight() const { return _vm->readByte(kIsRight) != 0; }
+
+	// The two halves
+
+	void loadSprites(uint32 pos, uint first) {
+		if (!_vm->_sprites.append(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(pos)), first))
+			warning("The Kaleev Way has no sprites at %d", pos);
+	}
+
+	void loadAllSprites() {
+		loadSprites(kHealerSprites, kHealerFrames);
+		loadSprites(kGuardSprites, kGuardFrames);
+	}
+
+	void loadPalette() {
+		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(isRight() ? (uint32)kRightPalette : _vm->_scene.headerLong(0)),
+			_vm->screenFormat());
+	}
+
+	void loadHalf() {
+		loadPalette();
+		_vm->_background.loadPicture(_vm->_scene, isRight() ? kRightPicture : kLeftPicture);
+		if (!_vm->_animations.replace(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(isRight() ? kRightAnimations : kLeftAnimations))))
+			warning("The Kaleev Way has no background animations");
+	}
+
+	void setAreas() {
+		const bool right = isRight();
+		_vm->setVarLong(kVarBehindAreas, right ? 0x78900 : 0x788de);
+		_vm->setVarLong(kVarTriggers, right ? 0x78992 : 0x7894c);
+		_vm->setVarLong(kVarHotspots, right ? 0x78dea : 0x78cb4);
+		_vm->setVarLong(kVarExitZones, right ? 0x78c96 : 0x78c6a);
+		_vm->setVarLong(kVarScreens, right ? 0x78cac : 0x78c8a);
+	}
+
+	void enterLeft() {
+		_vm->writeByte(kIsRight, 0);
+		setAreas();
+		if (_vm->testFlag(kFlagHandReturned))
+			startAmbush();
+	}
+
+	void enterRight() {
+		_vm->writeByte(kIsRight, 0xff);
+		loadHalf();
+		_vm->_objects.scroll(-kScreenWidth, 0);
+		placeHealer();
+		setAreas();
+	}
+
+	void changeHalf() {
+		enum { kHeroShift = 296 };
+		const bool right = !isRight();
+		_vm->writeByte(kIsRight, right ? 0xff : 0);
+		loadHalf();
+		_vm->_objects.scroll(right ? -kScreenWidth : kScreenWidth, 0);
+		_vm->setVar(kVarHeroX, _vm->getVar(kVarHeroX) + (right ? -kHeroShift : kHeroShift));
+		_vm->_walker.stop();
+		setAreas();
+		if (right) {
+			placeHealer();
+		} else {
+			_vm->_objects.addObstacles();
+			if (_vm->testFlag(kFlagHandReturned))
+				startAmbush();
+		}
+	}
+
+	// The healer
+
+	void placeHealer() {
+		if (!_vm->testFlag(kFlagHealerHere))
+			return;
+		if (!_vm->readByte(kHealerPlaced)) {
+			Object *healer = _vm->_objects.spawn(0x78708, 144, 120);
+			for (int i = 0; healer && i < ObjectManager::kObjectCount; ++i) {
+				if (_vm->_objects.get(i) == healer)
+					_vm->writeLong(kHealer, i);
+			}
+			_vm->writeByte(kHealerPlaced, 0xff);
+		}
+		_vm->_objects.addObstacles();
+	}
+
+	void updateHealer(Object &healer) {
+		enum { kNear = 64, kLookingFrame = 118 };
+		const Common::Point hero(_vm->getVar(kVarHeroScreenX), _vm->getVar(kVarHeroScreenY));
+		if (Walker::distance(hero, Common::Point(healer.get(Object::kX), healer.get(Object::kY))) <= kNear) {
+			healer.set(Object::kFrame, kLookingFrame);
+			healer.setLong(Object::kScript, 0);
+			if (!_vm->getVarByte(kVarInputBlocked))
+				_vm->queueSpeech(79, 0x7863c);
+		} else if (!healer.getLong(Object::kScript)) {
+			healer.setLong(Object::kScript, 0x7881e);
+			healer.setLong(Object::kScriptTimer, 0);
+		}
+	}
+
+	void takeHand() {
+		_vm->_interface.dropItem(kHand);
+		_vm->setFlag(kFlagHandReturned);
+		_vm->_interface.addItem(kHealersGift, _vm->readLong(kHealersGift - 4));
+	}
+
+	/** Boris follows the healer to the left half */
+	void followHealer() {
+		const uint32 index = _vm->readLong(kHealer);
+		if (index > 0 && index < (uint32)ObjectManager::kObjectCount) {
+			Object &healer = *_vm->_objects.get(index);
+			healer.setLong(Object::kUpdate, 0);
+			healer.setLong(Object::kScript, 0x78836);
+			healer.setLong(Object::kScriptTimer, 0);
+		}
+		_vm->setVarByte(kVarOnWaypoints, 0xff);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVar(kVarDelay, 100);
+		_vm->setVarLong(kVarDelayedCall, kLeaveStreet);
+	}
+
+	// The guards of the Baron wait in the left half
+
+	void startAmbush() {
+		_vm->_objects.spawn(0x78654, 112, 130);
+		_vm->setVarByte(kVarOnWaypoints, 0);
+		_vm->setVarLong(kVarWaypoints, 0);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->playMusic(15);
+	}
+
+	/** The text belongs to the guard and not to Boris */
+	void guardSays() {
+		Object &hero = _vm->_objects.hero();
+		const int x = hero.get(Object::kX), y = hero.get(Object::kY);
+		hero.set(Object::kX, 88);
+		hero.set(Object::kY, 76);
+		_vm->_interface.heroSay(0x803e);
+		hero.set(Object::kX, x);
+		hero.set(Object::kY, y);
+	}
+
+	void flee() {
+		_vm->setVarByte(kVarOnWaypoints, 0xff);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarLong(kVarWaypoints, 0x789d0);
+		_vm->_walker.run();
+		_vm->setFlag(kFlagRobot);
+		_vm->_interface.heroSay(0x803f);
+	}
+
+public:
+	Scene19(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	void restore() override {
+		loadAllSprites();
+		loadPalette();
+	}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		// Entrances and exits
+		case 0x78124:
+			loadAllSprites();
+			enterLeft();
+			return true;
+		case 0x78168:
+			loadAllSprites();
+			enterRight();
+			return true;
+		case 0x782ee:
+		case 0x7839c:
+			changeHalf();
+			return true;
+
+		// The stairs
+		case 0x78298:
+			_vm->_interface.runAction(0);
+			return true;
+		case 0x782a4:
+			_vm->_interface.runAction(1);
+			return true;
+		case 0x782d6:
+			_vm->_interface.runAction(2);
+			return true;
+		case 0x782e2:
+			_vm->_interface.runAction(3);
+			return true;
+		case 0x782b0:	// Only in front of the hero
+			if (_vm->getVar(kVarHeroFeetX) + 16 >= obj->get(Object::kX) && _vm->getVar(kVarHeroFeetY) >= obj->get(Object::kY))
+				obj->set(Object::kFlags, obj->get(Object::kFlags) & ~Object::kHidden);
+			else
+				obj->set(Object::kFlags, obj->get(Object::kFlags) | Object::kHidden);
+			return true;
+
+		// The terminal of the bank
+		case 0x780be:
+			if (_vm->testFlag(kFlagTerminalUsed))
+				_vm->_terminal.showPage(268);
+			return true;
+		case 0x780c4:
+			_vm->setFlag(kFlagTerminalUsed);
+			_vm->_interface.addItem(kTerminalItem, _vm->readLong(kTerminalItem - 4));
+			return true;
+
+		// The healer
+		case 0x7854c:
+			updateHealer(*obj);
+			return true;
+		case 0x784b2:
+			takeHand();
+			return true;
+		case 0x785e8:
+			followHealer();
+			return true;
+		case kLeaveStreet:
+			_vm->setVarLong(kVarWaypoints, 0x789ea);
+			return true;
+
+		// The guards
+		case 0x7858c:
+			_vm->_objects.spawn(0x78748, 70, 100);
+			_vm->_objects.spawn(0x78748, 140, 95);
+			return true;
+		case 0x785b6: {
+			enum { kCounter = Object::kPathXRepeat, kBlinkFlag = 0x40 };
+			obj->set(Object::kFlags, obj->get(Object::kFlags) ^ kBlinkFlag);
+			obj->set(kCounter, obj->get(kCounter) + 1);
+			if (obj->get(kCounter) == 7)
+				obj->setLong(Object::kUpdate, 0);
+			return true;
+		}
+		case 0x784e8:
+			guardSays();
+			return true;
+		case 0x78514:
+			flee();
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The bar of the Kaleev Way */
+class Scene20 : public SceneLogic {
+private:
+	enum {
+		kFlagSpiked = 81, kFlagGuardAsleep = 82, kFlagHasBadge = 67,
+		kBadge = 0xe8b4, kBrandy = 0xe8d4, kSpikedBrandy = 0xea74,
+		kGuardFrame = 126, kGuardAsleepFrame = 131,
+		kInvadersTitle = 33424, kBreakInTitle = 36970,
+
+		// Memory of the scene
+		kGuard = 0x7830a, kGuardDialog = 0x799ce, kGuardVerbs = 0x799d0,
+		kInvadersColors = 0x798f2, kBreakInColors = 0x798d2,
+
+		kStartDialog = 0x7930c, kOrder = 0x793b8, kGoToBar = 0x79364, kEnterSpeech = 0x78476, kBreakIn = 0x7849a, kInvaders = 0x78b2c
+	};
+
+	/** With a bottle in his hands, Boris has another thing to say to the guard */
+	void checkBottle() {
+		if (_vm->_interface.hasItem(kBrandy) || _vm->_interface.hasItem(kSpikedBrandy))
+			_vm->writeWord(kGuardDialog, 5);
+	}
+
+	void giveBottle() {
+		_vm->_interface.dropItem(_vm->_interface.hasItem(kBrandy) ? kBrandy : kSpikedBrandy);
+	}
+
+	void delay(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	void talkSoon(int dialog, int frames = 5) {
+		_vm->setVar(kVarDialog, dialog);
+		delay(frames, kStartDialog);
+	}
+
+	void setAnimation(Object &obj, uint32 script) {
+		obj.setLong(Object::kScript, script);
+		obj.setLong(Object::kScriptTimer, 0);
+	}
+
+	/** Returns whether the time has come for something else than sitting still */
+	bool waited(Object &obj, int minimum, int range) {
+		obj.set(Object::kPathXRepeat, obj.get(Object::kPathXRepeat) - 1);
+		if (obj.get(Object::kPathXRepeat) >= 0)
+			return false;
+		obj.set(Object::kPathXRepeat, minimum + _vm->getRandomNumber(range));
+		return true;
+	}
+
+	void guardDrinks(Object &hero) {
+		if (!_vm->testFlag(kFlagSpiked)) {
+			hero.setLong(Object::kUpdate, 0);
+			talkSoon(6);
+			return;
+		}
+
+		talkSoon(7, 76);
+		Object *guard = _vm->_objects.get(_vm->readLong(kGuard));
+		if (guard) {
+			setAnimation(*guard, 0x798c2);
+			guard->setLong(Object::kUpdate, 0);
+		}
+		_vm->writeLong(kGuardVerbs, 0);
+		_vm->setFlag(kFlagGuardAsleep);
+	}
+
+	void playArcade(ArcadeGame &game, uint32 colors, uint32 title) {
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarByte(kVarCursorHidden, 0xff);
+		game.run(colors, title);
+		if (!_vm->interrupted() && !_vm->isLeaving())
+			_vm->changeScene(20, 1);
+	}
+
+public:
+	Scene20(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		// Entrances and exits
+		case 0x7833c:	// From the machines
+			delay(4, kEnterSpeech);
+			// fall through
+		case 0x7834a:
+			checkBottle();
+			_vm->setVarByte(47, 0xff);
+			if (_vm->testFlag(kFlagGuardAsleep)) {
+				Object *guard = _vm->_objects.findByFrame(kGuardFrame);
+				if (guard) {
+					guard->setLong(Object::kUpdate, 0);
+					guard->set(Object::kFrame, kGuardAsleepFrame);
+				}
+				_vm->writeLong(kGuardVerbs, 0);
+			}
+			return true;
+		case 0x7941e:
+			_vm->changeScene(19, 2);
+			return true;
+
+		// The guests
+		case 0x783b8:
+			obj->set(Object::kDepth, 72);
+			return true;
+		case 0x783c0:
+			obj->set(Object::kDepth, 100);
+			return true;
+		case 0x783c8:
+			obj->set(Object::kDepth, 101);
+			return true;
+		case 0x783d0:
+			obj->set(Object::kDepth, 118);
+			return true;
+		case 0x783d8:
+			obj->set(Object::kDepth, 144);
+			return true;
+		case 0x783e0:
+			if (waited(*obj, 256, 255))
+				setAnimation(*obj, 0x796ea);
+			return true;
+		case 0x78408:
+			for (int i = 0; i < ObjectManager::kObjectCount; ++i) {
+				if (_vm->_objects.get(i) == obj)
+					_vm->writeLong(kGuard, i);
+			}
+			if (waited(*obj, 256, 255))
+				setAnimation(*obj, 0x796f8);
+			return true;
+		case 0x78436:
+			if (obj->get(Object::kX) >= 170)
+				obj->set(Object::kX, obj->get(Object::kX) - 4);
+			if (waited(*obj, 0, 127))
+				setAnimation(*obj, _vm->getRandomNumber(1) ? 0x79720 : 0x79708);
+			return true;
+
+		// Thoughts
+		case kEnterSpeech:
+			_vm->queueSpeech(83, 0x79e20);
+			return true;
+		case 0x78488:
+			_vm->queueSpeech(84, 0x79e24);
+			return true;
+
+		// The guard
+		case 0x78336:
+		case 0x795f0:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+		case 0x792b2:
+			checkBottle();
+			_vm->writeWord(kGuardDialog, 5);
+			obj->setLong(Object::kUpdate, 0);
+			talkSoon(1);
+			return true;
+		case 0x792d8:
+			obj->setLong(Object::kUpdate, 0);
+			talkSoon(2);
+			return true;
+		case 0x792f2:
+			obj->setLong(Object::kUpdate, 0);
+			talkSoon(5);
+			return true;
+		case kStartDialog:
+			_vm->_objects.hero().setLong(Object::kUpdate, kWalkRoutine);
+			_vm->_interface.talk(_vm->getVar(kVarDialog));
+			return true;
+		case 0x79344:
+			// The original has to move Boris after a dialog, as it loses his height there
+			_vm->writeWord(0x79976, 5);
+			return true;
+		case 0x79438:
+			guardDrinks(*obj);
+			return true;
+		case 0x794a4:
+			_vm->_interface.addItem(kBadge, _vm->readLong(kBadge - 4));
+			_vm->setFlag(kFlagHasBadge);
+			return true;
+		case 0x7942e:
+			_vm->writeWord(kGuardDialog, 0);
+			giveBottle();
+			return true;
+
+		// At the bar
+		case 0x79354:
+			delay(2, kGoToBar);
+			return true;
+		case kGoToBar:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->setVarByte(kVarOnWaypoints, 0);
+			_vm->setVarLong(kVarWaypoints, 0x79e28);
+			giveBottle();
+			return true;
+		case 0x793aa:
+			delay(0, kOrder);
+			return true;
+		case kOrder:
+			_vm->_interface.runAction(4);
+			return true;
+		case 0x793c4:
+		case 0x793d4:
+		case 0x793e4:
+		case 0x793f4:
+			_vm->_interface.heroSay(0x801c + (address - 0x793c4) / 16);
+			return true;
+		case 0x79404:
+			_vm->_interface.addItem(kBrandy, _vm->readLong(kBrandy - 4));
+			return true;
+
+		// The machines
+		case 0x794ca:
+			delay(25, kInvaders);
+			return true;
+		case 0x794da:
+			delay(25, kBreakIn);
+			return true;
+		case kInvaders: {
+			Invaders game(_vm);
+			playArcade(game, kInvadersColors, kInvadersTitle);
+			return true;
+		}
+		case kBreakIn: {
+			BreakIn game(_vm);
+			playArcade(game, kBreakInColors, kBreakInTitle);
+			return true;
+		}
+		default:
+			return false;
+		}
+	}
+};
+
+/** The bridge over the monorail, where Boris can jump on a train */
+class Scene23 : public SceneLogic {
+private:
+	enum {
+		kFlagRobot = 78,
+		kVarCarAtBridge = 2306,		// Set by the script of a car for a moment
+
+		// Fields of the object that sends the trains
+		kFrames = Object::kPathXRepeat, kCarsLeft = Object::kPathXPos, kPause = Object::kPathYRepeat,
+
+		// Memory of the scene
+		kIsJumping = 0x7809e, kTrainSpots = 0x7839a,
+
+		kThought = 0x78100, kWaitForCar = 0x781e2
+	};
+
+	/** There are three hotspots for the train, which are only the track when there is none */
+	void describeTrain(bool isThere) {
+		enum { kSpotCount = 3, kSpotSize = 22, kLook = 8, kName = 10 };
+		for (int i = 0; i < kSpotCount; ++i) {
+			_vm->writeWord(kTrainSpots + i * kSpotSize + kLook, isThere ? 0x8001 : 0x800a);
+			_vm->writeWord(kTrainSpots + i * kSpotSize + kName, isThere ? 0x8002 : 0x800b);
+		}
+	}
+
+	void enter() {
+		enum { kSpotCount = 3, kSpotSize = 22, kVerbs = 18 };
+		_vm->setVarByte(47, 0xff);
+		_vm->setVar(kVarDelay, 24);
+		_vm->setVarLong(kVarDelayedCall, kThought);
+		if (_vm->testFlag(kFlagRobot))
+			return;
+		// Boris has no reason to jump yet
+		describeTrain(false);
+		for (int i = 0; i < kSpotCount; ++i)
+			_vm->writeByte(kTrainSpots + i * kSpotSize + kVerbs, 0);
+	}
+
+	/** Trains have at least 16 cars, with a random pause between them */
+	void sendTrain(Object &obj) {
+		obj.set(kFrames, (obj.get(kFrames) + 1) & 7);
+		if (obj.get(kFrames))
+			return;
+
+		if (!_vm->readByte(kIsJumping) && obj.get(kCarsLeft) < 0) {
+			obj.set(kPause, obj.get(kPause) - 1);
+			bool pause = obj.get(kPause) >= 0;
+			if (!pause) {
+				obj.set(kPause, 0);
+				if (!_vm->getRandomNumber(7)) {
+					obj.set(kPause, _vm->getRandomNumber(31));
+					obj.set(kCarsLeft, 16);
+					pause = true;
+				}
+			}
+			if (pause) {
+				describeTrain(false);
+				return;
+			}
+		}
+
+		obj.set(kCarsLeft, obj.get(kCarsLeft) - 1);
+		// No train comes while Boris is on the bridge without being in a hurry
+		if (!_vm->testFlag(kFlagRobot) && _vm->getVar(kVarHeroScreenX) >= 160 && _vm->getVar(kVarHeroScreenY) > 64) {
+			describeTrain(false);
+			return;
+		}
+		_vm->_objects.spawn(0x7829a, 96, 135);
+		describeTrain(true);
+	}
+
+public:
+	Scene23(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		case 0x780ba:
+			enter();
+			return true;
+		case kThought:
+			_vm->queueSpeech(88, 0x784a4);
+			return true;
+		case 0x78112:
+			sendTrain(*obj);
+			return true;
+		case 0x78220: {
+			Object *last = _vm->_objects.lastSpawned();
+			if (last)
+				last->set(Object::kDepth, last->get(Object::kY) - 4);
+			return true;
+		}
+		case 0x781d2:
+			_vm->changeScene(18, 1);
+			return true;
+		case kWaitForCar:
+			if (_vm->getVar(kVarCarAtBridge)) {
+				_vm->writeByte(kIsJumping, 0xff);
+				_vm->_interface.runAction(1);
+			} else {
+				_vm->setVar(kVarDelay, 0);
+				_vm->setVarLong(kVarDelayedCall, kWaitForCar);
+			}
+			return true;
+		case 0x78208:
+			_vm->changeScene(24, 0);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
 SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 	switch (sceneNum) {
 	case 1:
@@ -4257,6 +5173,14 @@ SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 		return new Scene16(vm);
 	case 17:
 		return new Scene17(vm);
+	case 18:
+		return new Scene18(vm);
+	case 19:
+		return new Scene19(vm);
+	case 20:
+		return new Scene20(vm);
+	case 23:
+		return new Scene23(vm);
 	case 37:
 		return new Scene37(vm);
 	default:
