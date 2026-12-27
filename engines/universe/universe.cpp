@@ -42,7 +42,8 @@ enum {
 	kDisplayHeight = Interface::kPanelHeight,	// The panel is partly below the scene
 	kSpeechRoutine = 0x5ee6,
 	kSayRoutine = 0x5f38,
-	kStartSpeechRoutine = 0x5fb0
+	kStartSpeechRoutine = 0x5fb0,
+	kCloakRoutine = 0x206a
 };
 
 static const Common::KeyCode kKeyCodes[] = {
@@ -133,6 +134,12 @@ bool UniverseEngine::callEngineRoutine(uint32 address, Object *obj) {
 	case kSpeechRoutine:
 		nextSpeech(hero);
 		return true;
+	case kCloakRoutine:
+		if (!getVar(kVarInvisible)) {
+			hero.set(Object::kFlags, hero.get(Object::kFlags) | Object::kShadow);
+			setVar(kVarInvisible, 0x99);
+		}
+		return true;
 	case kSayRoutine:
 		if (hero.active()) {
 			// The bubble can be for something else than the hero
@@ -178,6 +185,23 @@ void UniverseEngine::callRoutine(uint32 address, Object *obj, uint32 argument) {
 	}
 	_missingRoutines.push_back(address);
 	debugC(1, kDebugScript, "Scene %d: routine %x is not rewritten yet", _sceneNum, address);
+}
+
+/** The cloaking device works for a while only. Then Boris can be seen again */
+void UniverseEngine::updateInvisibility() {
+	const int time = getVar(kVarInvisible);
+	if (!time)
+		return;
+	const int frames = ((time >> 8) - 1) & 7;
+	int left = time & 0xff;
+	if (!frames)
+		left -= (left & 15) ? 1 : 7;
+	if (left <= 0) {
+		setVar(kVarInvisible, 0);
+		_objects.hero().set(Object::kFlags, _objects.hero().get(Object::kFlags) & ~Object::kShadow);
+		return;
+	}
+	setVar(kVarInvisible, (frames << 8) | left);
 }
 
 void UniverseEngine::updateDelayedCall() {
@@ -378,6 +402,8 @@ bool UniverseEngine::loadScene(int num) {
 	// His feet are still where they were in the last scene
 	if (!getVarByte(kVarHeroCarried))
 		_objects.updateHero();
+	if (getVar(kVarInvisible))
+		_objects.hero().set(Object::kFlags, _objects.hero().get(Object::kFlags) | Object::kShadow);
 
 	_interface.setCursor(1);
 
@@ -434,6 +460,7 @@ void UniverseEngine::showGameOver() {
 	_nextScene = 0;
 
 	_music.stop();
+	setVar(kVarInvisible, 0);
 	setVar(kVarScrollX, 0);
 	setVarLong(kVarMode, 0);
 	setVarLong(kVarDelayedCall, 0);
@@ -710,6 +737,7 @@ void UniverseEngine::present() {
 			_screen.setPixel(x, y, y < kScreenHeight && src < kScreenWidth ? _palette.get(y, line[y * kScreenWidth + src]) : 0);
 		}
 	}
+	_interface.drawCounter(_screen);
 	_interface.drawPanel(_screen);
 	_interface.refreshCursor(false);
 	g_system->copyRectToScreen(_screen.getPixels(), _screen.pitch, 0, 0, _screen.w, _screen.h);
@@ -747,6 +775,7 @@ void UniverseEngine::drawFrame() {
 		if (_leftClick)
 			_walker.click(_mouse);
 		drawObjects();
+		updateInvisibility();
 	}
 	_interface.update();
 	updateDelayedCall();

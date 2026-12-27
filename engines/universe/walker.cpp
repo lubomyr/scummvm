@@ -283,9 +283,33 @@ Common::Array<Common::Point> Walker::followObstacle(int angle) const {
 	return points;
 }
 
+/** How much a place next to obstacles should be avoided */
+int Walker::narrowness(const Common::Point &pos) const {
+	static const struct {
+		int distance, value;
+	} kMargins[] = { { 2, 12 }, { 4, 4 } };
+	for (int i = 0; i < ARRAYSIZE(kMargins); ++i) {
+		const Common::Point x(kMargins[i].distance, 0), y(0, kMargins[i].distance);
+		if (isBlocked(pos + x) || isBlocked(pos - x) || isBlocked(pos + y) || isBlocked(pos - y))
+			return kMargins[i].value;
+	}
+	return 0;
+}
+
+/** Whether a line is free and does not come nearer to obstacles than allowed */
+bool Walker::isLineFree(const Common::Point &from, const Common::Point &to, int allowed) const {
+	const int steps = MAX(ABS(to.x - from.x), ABS(to.y - from.y));
+	for (int i = 1; i < steps; ++i) {
+		const Common::Point pos(from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps);
+		if (isBlocked(pos) || narrowness(pos) > allowed)
+			return false;
+	}
+	return true;
+}
+
 /**
  * The original gives up if both ways around an obstacle lead away from the
- * target, or if the hero is stuck at its edge. This finds the way then, at some distance from obstacles if possible.
+ * target, or if the hero is stuck at its edge. This finds the way then, at some distance from obstacles where possible.
  */
 bool Walker::findExactRoute() {
 	const Common::Point hero = heroPos();
@@ -295,51 +319,64 @@ bool Walker::findExactRoute() {
 	const int start = _target.y * kScreenWidth + _target.x, end = hero.y * kScreenWidth + hero.x;
 	const byte *mask = _vm->_background._walkMask;
 
-	for (int margin = 4; margin >= 0; margin -= 2) {
-		// Search from the target, so that every place knows the next one on the way there
-		Common::Array<int> next(kScreenWidth * kScreenHeight, -1), queue;
-		queue.push_back(start);
-		next[start] = start;
-		for (uint i = 0; i < queue.size() && next[end] < 0; ++i) {
-			const int x = queue[i] % kScreenWidth, y = queue[i] / kScreenWidth;
+	// Search from the target, so that every place knows the next one on the way there.
+	// The places to look at are sorted by the length of the way
+	enum { kMaxCost = 16 };
+	Common::Array<int> next(kScreenWidth * kScreenHeight, -1), costs(kScreenWidth * kScreenHeight, INT_MAX);
+	Common::Array<int> queues[kMaxCost];
+	queues[0].push_back(start);
+	next[start] = start;
+	costs[start] = 0;
+	for (int cost = 0, empty = 0; empty < kMaxCost; ++cost) {
+		Common::Array<int> &queue = queues[cost % kMaxCost];
+		empty = queue.empty() ? empty + 1 : 0;
+		for (uint i = 0; i < queue.size(); ++i) {
+			const int current = queue[i];
+			if (costs[current] != cost)
+				continue;
+			const int x = current % kScreenWidth, y = current / kScreenWidth;
 			static const int8 kSteps[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } };
 			for (int n = 0; n < 8; ++n) {
 				const Common::Point pos(x + kSteps[n][0], y + kSteps[n][1]);
 				if (!screen.contains(pos))
 					continue;
 				const int cell = pos.y * kScreenWidth + pos.x;
-				if (next[cell] >= 0 || (mask[cell] && cell != end))
+				if (costs[cell] <= cost + 1 || (mask[cell] && cell != end))
 					continue;
-				const bool nearEnd = distance(pos, hero) <= 2 * margin || distance(pos, _target) <= 2 * margin;
-				if (margin && !nearEnd && (isBlocked(pos + Common::Point(margin, 0)) || isBlocked(pos - Common::Point(margin, 0))
-						|| isBlocked(pos + Common::Point(0, margin)) || isBlocked(pos - Common::Point(0, margin))))
+				const int newCost = cost + 1 + narrowness(pos);
+				if (newCost >= costs[cell])
 					continue;
-				next[cell] = queue[i];
-				queue.push_back(cell);
+				costs[cell] = newCost;
+				next[cell] = current;
+				queues[newCost % kMaxCost].push_back(cell);
 			}
 		}
-		if (next[end] < 0)
-			continue;
-
-		// Only keep the places where he has to turn
-		_route.clear();
-		Common::Point corner = hero, last = hero;
-		for (int cell = end; cell != start;) {
-			cell = next[cell];
-			const Common::Point pos(cell % kScreenWidth, cell / kScreenWidth);
-			if (last != corner && trace(corner, pos, true) != pos) {
-				_route.push_back(last);
-				corner = last;
-			}
-			last = pos;
-		}
-		_route.push_back(_target);
-		_routePos = 0;
-		_needRoute = _ignoreMask = false;
-		_following = _finalRoute = _exactRoute = true;
-		return true;
+		queue.clear();
 	}
-	return false;
+	if (next[end] < 0)
+		return false;
+
+	// Only keep the places where he has to turn
+	_route.clear();
+	Common::Point corner = hero, last = hero;
+	int allowed = 0;
+	for (int cell = end; cell != start;) {
+		cell = next[cell];
+		const Common::Point pos(cell % kScreenWidth, cell / kScreenWidth);
+		const int narrow = narrowness(pos);
+		if (last != corner && !isLineFree(corner, pos, MAX(allowed, narrow))) {
+			_route.push_back(last);
+			corner = last;
+			allowed = 0;
+		}
+		allowed = MAX(allowed, narrow);
+		last = pos;
+	}
+	_route.push_back(_target);
+	_routePos = 0;
+	_needRoute = _ignoreMask = false;
+	_following = _finalRoute = _exactRoute = true;
+	return true;
 }
 
 void Walker::findRoute() {

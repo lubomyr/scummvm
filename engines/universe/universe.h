@@ -92,6 +92,7 @@ enum Variable {
 	kVarHeroEffectStep = 1620,
 	kVarEntrance = 1626,
 	kVarFirstItem = 1668,
+	kVarInvisible = 1714,		// Time for which nobody sees Boris: frames and a decimal number
 	kVarSavedDelay = 1740,
 	kVarSavedCall = 1742,
 	kVarHeroX = 1866,
@@ -171,6 +172,7 @@ private:
 	void present();
 	void pollEvents();
 	void updateDelayedCall();
+	void updateInvisibility();
 	bool callEngineRoutine(uint32 address, Object *obj);
 	void nextSpeech(Object &hero);
 	void dumpScenes();

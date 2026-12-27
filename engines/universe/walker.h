@@ -86,6 +86,8 @@ private:
 	Common::Point freePlace(const Common::Point &pos, const Common::Rect &area) const;
 	bool followWaypoints();
 	void findRoute();
+	int narrowness(const Common::Point &pos) const;
+	bool isLineFree(const Common::Point &from, const Common::Point &to, int allowed) const;
 	bool findExactRoute();
 	void setRoute(const Common::Point &point, bool ignoreMask, bool finalRoute);
 	Common::Array<Common::Point> followObstacle(int angle) const;

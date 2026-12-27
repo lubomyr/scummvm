@@ -54,7 +54,8 @@ enum {
 	kCursorShapes = 0x2d960 - kGraphicsBase,
 	kDialogPanel = 0x2b970 - kGraphicsBase,
 	kKeypadPicture = 0x2ea50 - kGraphicsBase,
-	kFaces = 0x2e58a - kGraphicsBase
+	kFaces = 0x2e58a - kGraphicsBase,
+	kDigits = 0x2ed58 - kGraphicsBase
 };
 
 // Fields of an action record
@@ -69,7 +70,7 @@ enum {
 	kTextCopyright = 30, kTextCannotTake = 42, kTextCannotTakeHero = 43, kTextEmpty = 44, kTextSentence = 45,
 	kTextInto = 46, kTextCannotDo = 48, kTextAt = 49, kTextTo = 50, kTextCannotJump = 52, kTextTooFar = 53,
 	kTextCannotInsert = 54, kTextNoUse = 55, kTextNoReply = 59, kTextAttack = 61, kTextAttackWhat = 62,
-	kTextWith = 63, kTextCannotUse = 65, kTextNothingToTake = 73, kTextScroll = 74, kTextCannotEat = 82, kTextEaten = 93
+	kTextWith = 63, kTextCannotUse = 65, kTextNothingToTake = 73, kTextScroll = 74, kTextCannotEat = 82, kTextInvisible = 90, kTextEaten = 93
 };
 
 // Routines of the original, by address. Some run every frame while a mode is active
@@ -113,7 +114,7 @@ void Target::clear() {
 }
 
 Interface::Interface(UniverseEngine *vm) : _vm(vm), _hover(-1), _highlighted(-1), _panelVisible(false), _fullPanel(false), _cursorHidden(false), _screenOpen(false),
-	_brightness(2), _brightnessStep(2), _cursor(kCursorNormal), _cursorOnPanel(false), _itemFar(false), _chooseRoutine(0), _quietWhenEmpty(false), _buttonsLocked(false) {
+	_brightness(2), _brightnessStep(2), _cursor(kCursorNormal), _cursorOnPanel(false), _itemFar(false), _chooseRoutine(0), _quietWhenEmpty(false), _buttonsLocked(false), _facesHidden(false), _heroOnRight(false) {
 	memset(_panelColors, 0, sizeof(_panelColors));
 	memset(_savedCanvas, 0, sizeof(_savedCanvas));
 }
@@ -263,7 +264,14 @@ void Interface::refreshCursor(bool force) {
 		updateCursorShape(onPanel);
 }
 
-/** The cursor is two hardware sprites, whose colors are combined */
+/** Large sprites are two hardware sprites, whose colors are combined */
+static int spriteColor(const byte *line, int x) {
+	int color = 0;
+	for (int plane = 0; plane < 4; ++plane)
+		color |= ((READ_BE_UINT16(line + (plane >> 1) * 64 + (plane & 1) * 2) >> (15 - x)) & 1) << plane;
+	return color;
+}
+
 void Interface::updateCursorShape(bool onPanel) {
 	enum { kSize = 16, kHandData = 14, kHandCursors = 4, kSpriteSize = 64 };
 	_cursorOnPanel = onPanel;
@@ -277,11 +285,7 @@ void Interface::updateCursorShape(bool onPanel) {
 	const uint16 transparent = format.RGBToColor(255, 0, 255);
 	for (int y = 0; y < kSize; ++y) {
 		for (int x = 0; x < kSize; ++x) {
-			int color = 0;
-			for (int plane = 0; plane < 4; ++plane) {
-				const uint pos = first + (plane >> 1) * kSpriteSize + y * 4 + (plane & 1) * 2;
-				color |= ((READ_BE_UINT16(&data[pos]) >> (15 - x)) & 1) << plane;
-			}
+			const int color = spriteColor(&data[first + y * 4], x);
 			if (!color)
 				pixels[y * kSize + x] = transparent;
 			else if (onPanel)
@@ -299,6 +303,24 @@ void Interface::updateCursorShape(bool onPanel) {
 uint32 Interface::panelColor(byte color) const {
 	const uint16 value = _panelColors[color & 31];
 	return _vm->screenFormat().RGBToColor(((value >> 8) & 15) * 17, ((value >> 4) & 15) * 17, (value & 15) * 17);
+}
+
+/** Shows how long Boris stays invisible */
+void Interface::drawCounter(Graphics::ManagedSurface &screen) const {
+	enum { kSize = 16, kSpriteSize = 64, kLeft = 284, kTop = 32 };
+	const int time = _vm->getVar(kVarInvisible) & 0xff;
+	if (!time || _graphics.size() < kDigits + 10 * 2 * kSpriteSize)
+		return;
+	for (int digit = 0; digit < 2; ++digit) {
+		const uint first = kDigits + MIN((time >> (digit ? 0 : 4)) & 15, 9) * 2 * kSpriteSize;
+		for (int y = 0; y < kSize; ++y) {
+			for (int x = 0; x < kSize; ++x) {
+				const int color = spriteColor(&_graphics[first + y * 4], x);
+				if (color)
+					screen.setPixel(kLeft + digit * kSize + x, kTop + y, _vm->_palette.get(kTop + y, 16 + color));
+			}
+		}
+	}
 }
 
 void Interface::drawPanel(Graphics::ManagedSurface &screen) const {
@@ -525,6 +547,9 @@ void Interface::update() {
 			_vm->_terminal.update();
 			return;
 		}
+		// The mouse may have moved since the last frame
+		if (_vm->getVarByte(kVarPanelOpen))
+			updateHover();
 		run(_vm->getVarLong(kVarMode));
 	}
 
@@ -636,6 +661,8 @@ bool Interface::targetItem() {
 	_target.clear();
 	_target.name = itemName(slot);
 	_target.key = (int16)_vm->readWord(itemAddress(slot) + 14);
+	_target.action = (int16)_vm->readWord(itemAddress(slot) + 8);
+	_target.flags = _vm->readLong(kInventory + slot * 8 + 4);
 	return true;
 }
 
@@ -1023,6 +1050,11 @@ void Interface::run(uint32 address) {
 	case kModeTalk:
 		if (!clicked || _vm->mouse().y >= kIconsTop || !findTarget(_vm->mouse()))
 			break;
+		if (_target.can(kCanTalk) && _vm->getVar(kVarInvisible)) {
+			closePanel();
+			refuse(kTextInvisible);
+			break;
+		}
 		if (_target.can(kCanTalk)) {
 			startTalking();
 			break;
@@ -1052,7 +1084,8 @@ void Interface::run(uint32 address) {
 
 /** Find out what is at a position. The nearest object is preferred */
 bool Interface::findTarget(const Common::Point &pos) {
-	int best = -1;
+	Object *found[ObjectManager::kObjectCount];
+	int depths[ObjectManager::kObjectCount], count = 0;
 	for (int i = 0; i < ObjectManager::kObjectCount; ++i) {
 		Object *obj = _vm->_objects.get(i);
 		const uint32 area = obj->getLong(12);
@@ -1062,15 +1095,27 @@ bool Interface::findTarget(const Common::Point &pos) {
 		const int width = (int16)_vm->readWord(area + 2), height = (int16)_vm->readWord(area + 6);
 		if (pos.x < left || pos.x >= left + width || pos.y < top || pos.y >= top + height)
 			continue;
-		const int depth = obj->get(Object::kDepth) ? obj->get(Object::kDepth) : top + height;
-		if (depth < best)
-			continue;
+		found[count] = obj;
+		depths[count++] = obj->get(Object::kDepth) ? obj->get(Object::kDepth) : top + height;
+	}
 
-		best = depth;
-		_target.x = left;
-		_target.y = top;
-		_target.width = width;
-		_target.height = height;
+	// Objects can be at the same depth. The way of sorting decides which one is taken then,
+	// so this is the one of the original
+	for (int pass = 0; pass < count; ++pass) {
+		for (int i = 0; i + 1 < count; ++i) {
+			if (depths[i] <= depths[i + 1]) {
+				SWAP(depths[i], depths[i + 1]);
+				SWAP(found[i], found[i + 1]);
+			}
+		}
+	}
+	if (count) {
+		Object *obj = found[0];
+		const uint32 area = obj->getLong(12);
+		_target.x = obj->get(Object::kX) + (int16)_vm->readWord(area);
+		_target.y = obj->get(Object::kY) + (int16)_vm->readWord(area + 4);
+		_target.width = (int16)_vm->readWord(area + 2);
+		_target.height = (int16)_vm->readWord(area + 6);
 		_target.look = _vm->readWord(area + 8);
 		_target.name = _vm->readWord(area + 10);
 		_target.operate = (int16)_vm->readWord(area + 12);
@@ -1078,9 +1123,8 @@ bool Interface::findTarget(const Common::Point &pos) {
 		_target.action = obj->get(60);
 		_target.flags = obj->getLong(22);
 		_target.obj = obj;
-	}
-	if (best >= 0)
 		return true;
+	}
 
 	for (uint32 area = _vm->getVarLong(kVarHotspots); area && (int16)_vm->readWord(area) >= 0; area += 22) {
 		const int left = _vm->readWord(area), top = (int16)_vm->readWord(area + 2);
@@ -1298,7 +1342,6 @@ void Interface::showText(int num, int frames) {
 
 /** Show a speech bubble above the hero */
 void Interface::heroSay(int num) {
-	enum { kFramesPerChar = 10 };
 	if ((num & 0xffff) == 0xffff)
 		return;
 	const Object &hero = _vm->_objects.hero();
@@ -1306,15 +1349,27 @@ void Interface::heroSay(int num) {
 	_target.y = hero.get(Object::kY);
 	_target.width = 32;
 	_target.height = 48;
+	speak(num, true);
+}
 
+void Interface::voiceSay(int num, const Common::Point &pos) {
+	_target.x = pos.x;
+	_target.y = pos.y;
+	_target.width = 32;
+	_target.height = 48;
+	speak(num, false);
+}
+
+void Interface::speak(int num, bool tail) {
+	enum { kFramesPerChar = 10 };
 	memcpy(_savedCanvas, _vm->_canvas, sizeof(_savedCanvas));
-	const byte *text = drawSpeech(num);
+	const byte *text = drawSpeech(num, tail);
 	_vm->waitForClick(strlen((const char *)text) * kFramesPerChar);
 	memcpy(_vm->_canvas, _savedCanvas, sizeof(_savedCanvas));
 }
 
 /** Draw a speech bubble for the target. Returns the text */
-const byte *Interface::drawSpeech(int num) {
+const byte *Interface::drawSpeech(int num, bool tail) {
 	enum { kBubbleColor = 25 };
 	const TextBox box = placeText(num, true);
 	const Bitmap canvas(_vm->_canvas, kScreenWidth, kScreenHeight);
@@ -1336,23 +1391,25 @@ const byte *Interface::drawSpeech(int num) {
 	}
 
 	// The tail points to the hero
-	const int heroX = (_target.x + _target.width / 2) >> 5, center = (box.x + box.width / 2) >> 2;
-	int shape = 0, tailX = 0;
-	if (center == heroX) {
-		shape = 2;
-		tailX = (box.width - 2) / 2;
-	} else if (center < heroX) {
-		shape = 4;
-		tailX = box.width - 2;
+	if (tail) {
+		const int heroX = (_target.x + _target.width / 2) >> 5, center = (box.x + box.width / 2) >> 2;
+		int shape = 0, tailX = 0;
+		if (center == heroX) {
+			shape = 2;
+			tailX = (box.width - 2) / 2;
+		} else if (center < heroX) {
+			shape = 4;
+			tailX = box.width - 2;
+		}
+		int tailY = area.top - 15;
+		if (_target.height >= 0 && box.y < _target.y) {
+			shape += 6;
+			tailY = area.bottom + 7;
+		}
+		const uint16 shapes = _vm->readWord(kTailShapes + shape);
+		drawShape(shapes >> 8, area.left + tailX * 8, tailY);
+		drawShape(shapes & 0xff, area.left + tailX * 8 + 8, tailY);
 	}
-	int tailY = area.top - 15;
-	if (_target.height >= 0 && box.y < _target.y) {
-		shape += 6;
-		tailY = area.bottom + 7;
-	}
-	const uint16 shapes = _vm->readWord(kTailShapes + shape);
-	drawShape(shapes >> 8, area.left + tailX * 8, tailY);
-	drawShape(shapes & 0xff, area.left + tailX * 8 + 8, tailY);
 
 	_vm->_text.print(canvas, box.text, area, box.width * 8, 0);
 	return box.text;
@@ -1424,6 +1481,8 @@ void Interface::startTalking() {
 
 /** Darken the round area behind a face */
 void Interface::drawFaceFrame(int left) {
+	if (_facesHidden)
+		return;
 	const byte *mask = &_faces[kMouthShapes * kFaceBytes];
 	for (int y = 0; y < kFaceFrameSize; ++y) {
 		for (int x = 0; x < kFaceFrameSize; ++x) {
@@ -1434,7 +1493,10 @@ void Interface::drawFaceFrame(int left) {
 }
 
 void Interface::drawFace(int shape) {
+	if (_facesHidden)
+		return;
 	const byte *data = &_faces[shape * kFaceBytes];
+	const int left = (_heroOnRight ? kSpeakerFrameLeft : kHeroFrameLeft) + 16;
 	const Bitmap canvas(_vm->_canvas, kScreenWidth, kScreenHeight);
 	for (int y = 0; y < kFaceSize; ++y) {
 		for (int x = 0; x < kFaceSize; ++x) {
@@ -1443,7 +1505,7 @@ void Interface::drawFace(int shape) {
 				color |= ((data[p * (kFaceBytes / 5) + y * (kFaceSize / 8) + (x >> 3)] >> (7 - (x & 7))) & 1) << p;
 			// The fifth plane selects the half-bright copies here
 			if (color)
-				canvas.plot(kHeroFrameLeft + 16 + x, kFaceTop + y, (color & 15) | 16 | ((color & 16) << 1));
+				canvas.plot(left + (_heroOnRight ? kFaceSize - 1 - x : x), kFaceTop + y, (color & 15) | 16 | ((color & 16) << 1));
 		}
 	}
 }
@@ -1465,7 +1527,7 @@ void Interface::drawSpeaker(uint32 frames, int shape) {
 
 /** Move the mouth of Boris, or of the speaker if there is one, to a text. Returns true if the player clicked */
 bool Interface::moveMouth(const byte *text, uint32 speaker, int &words) {
-	const int letterFrames = speaker ? 8 : 6, left = (speaker ? kSpeakerFrameLeft : kHeroFrameLeft) + 16;
+	const int letterFrames = speaker ? 8 : 6, left = (speaker || _heroOnRight ? kSpeakerFrameLeft : kHeroFrameLeft) + 16;
 	enum { kSpaceFrames = 4 };
 	const Bitmap canvas(_vm->_canvas, kScreenWidth, kScreenHeight);
 	byte behind[kFaceSize * kFaceSize];
@@ -1559,21 +1621,23 @@ uint32 Interface::chooseLine(uint32 list) {
 	return 0;
 }
 
-void Interface::setSpeaker(const Common::Point &pos, int width) {
+void Interface::setSpeaker(const Common::Point &pos, int width, int height) {
 	_target.clear();
 	_target.x = pos.x;
 	_target.y = pos.y;
 	_target.width = width;
-	_target.height = -1;
+	_target.height = height;
 }
 
-void Interface::talk(int num) {
+void Interface::talk(int num, bool faces, bool heroOnRight) {
 	const uint32 dialogs = _vm->_scene.headerLong(0x62);
 	enum { kDialogSize = 8, kEnd = 0xffff, kFramesPerWord = 10, kExtraFrames = 100, kFramesPerChar = 4 };
 	const Target target = _target;
 	const ByteArray picture(_vm->_canvas, sizeof(_vm->_canvas));
 	int action = -1;
 
+	_facesHidden = !faces;
+	_heroOnRight = heroOnRight;
 	resetCursor();
 	_vm->setVarByte(kVarInputBlocked, 0xff);
 	_vm->setVarByte(kVarPanelOpen, 0xff);
@@ -1581,7 +1645,7 @@ void Interface::talk(int num) {
 	_fullPanel = false;
 	refreshCursor(true);
 
-	drawFaceFrame(kHeroFrameLeft);
+	drawFaceFrame(heroOnRight ? kSpeakerFrameLeft : kHeroFrameLeft);
 	ByteArray stage;	// The picture without speech
 	bool hasSpeaker = false;
 	while (!_vm->interrupted() && dialogs && _vm->validAddress(dialogs + num * kDialogSize, kDialogSize)) {
@@ -1602,9 +1666,9 @@ void Interface::talk(int num) {
 		if (!line)
 			break;
 
-		// Boris is at the left, the bubble below him
+		// Boris is at one side, the bubble below him
 		_target.clear();
-		_target.x = 16;
+		_target.x = faces && !heroOnRight ? 16 : 200;
 		_target.y = 128;
 		_target.width = 80;
 		_target.height = -1;
@@ -1625,7 +1689,7 @@ void Interface::talk(int num) {
 				_target = target;
 			memcpy(_vm->_canvas, &stage[0], stage.size());
 			drawFace(0);
-			text = drawSpeech(_vm->readWord(answer) | TextManager::kSceneText);
+			text = drawSpeech(_vm->readWord(answer) | TextManager::kSceneText, faces);
 			if (speaker)
 				moveMouth(text, speaker, words);
 			else
@@ -1643,6 +1707,7 @@ void Interface::talk(int num) {
 
 	memcpy(_vm->_canvas, &picture[0], picture.size());
 	_buttons.clear();
+	_facesHidden = _heroOnRight = false;
 	_target = target;
 	closePanel();
 	_vm->setVarByte(kVarInputBlocked, 0);

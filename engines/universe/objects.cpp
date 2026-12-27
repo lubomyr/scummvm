@@ -369,7 +369,11 @@ void ObjectManager::draw(const Object &obj) {
 	if (!frame || obj.hasFlag(Object::kHidden))
 		return;
 
-	const int left = obj.get(Object::kX), top = obj.get(Object::kY) + frame->yOffset;
+	int left = obj.get(Object::kX);
+	const int top = obj.get(Object::kY) + frame->yOffset;
+	// The outline of the invisible hero trembles
+	if (obj.hasFlag(Object::kShadow) && (_vm->getVar(kVarInvisible) & 0x200))
+		++left;
 	for (int y = MAX(0, -top); y < frame->height && top + y < kScreenHeight; ++y) {
 		for (int x = MAX(0, -left); x < frame->width && left + x < kScreenWidth; ++x) {
 			byte color = frame->pixels[y * frame->width + x];

@@ -98,6 +98,8 @@ private:
 	uint32 _chooseRoutine;
 	bool _quietWhenEmpty;
 	bool _buttonsLocked;	// Items are targets now
+	bool _facesHidden;	// In a dialog, while the picture shows who talks
+	bool _heroOnRight;	// In a dialog, he looks to the left
 	byte _savedCanvas[kScreenWidth * kScreenHeight];
 	ByteArray _faces;	// Boris while he talks, and the frame around him
 
@@ -144,7 +146,7 @@ private:
 
 	// Text on screen
 	TextBox placeText(int num, bool speech) const;
-	const byte *drawSpeech(int num);
+	const byte *drawSpeech(int num, bool tail = true);
 
 	// Dialogs
 	void startTalking();
@@ -171,7 +173,7 @@ public:
 	bool findTarget(const Common::Point &pos);
 	const Target &target() const { return _target; }
 	/** Answers of a dialog come from this place */
-	void setSpeaker(const Common::Point &pos, int width);
+	void setSpeaker(const Common::Point &pos, int width, int height = -1);
 	bool runAction(int num);
 	void resetCursor();
 	void flashCursor(int num);
@@ -188,6 +190,7 @@ public:
 	/** Show what the player does until the panel changes */
 	void lockSentence(int verb, int preposition, int cursor);
 	void drawPanel(Graphics::ManagedSurface &screen) const;
+	void drawCounter(Graphics::ManagedSurface &screen) const;
 	void refreshCursor(bool force);
 
 	void addItem(uint32 item, uint32 flags);
@@ -200,8 +203,15 @@ public:
 	/** Show a text for a time in 1/50 seconds, or until the player clicks */
 	void showText(int num, int frames = -1);
 	void heroSay(int num);
-	/** Talk until the end of a dialog of the scene. The picture stands still meanwhile */
-	void talk(int num);
+	void speak(int num, bool tail);
+	/** Somebody who is not an object speaks from this place */
+	void voiceSay(int num, const Common::Point &pos);
+	/**
+	 * Talk until the end of a dialog of the scene. The picture stands still meanwhile.
+	 * Without faces, Boris is at the right of the picture, and the answers are voices.
+	 * His face can be at the right, too, if nobody else has a face.
+	 */
+	void talk(int num, bool faces = true, bool heroOnRight = false);
 };
 
 } // End of namespace Universe
