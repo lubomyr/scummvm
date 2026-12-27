@@ -3527,6 +3527,8 @@ private:
 
 	/** Boris runs to his car while he is followed */
 	void flee() {
+		// The original does not go on if the player has left the car in another bay
+		_vm->setVar(WheelMap::kVarCarBay, 1);
 		loadSprites(kPackerSprites);
 		removeCable();
 		spawnObjects(0x7a156);
@@ -3911,6 +3913,316 @@ public:
 	}
 };
 
+/** The Arcway, a street with two halves. The right one is the picture of the left one as in a mirror */
+class Scene17 : public SceneLogic {
+private:
+	enum {
+		kFlagHealerAsked = 66, kFlagHealerWaits = 67, kFlagHasBeenInside = 71, kFlagRobot = 78,
+		kCable = 0xe854, kHealerFrame = 124, kFlameFrame = 121,
+		kCounter = Object::kPathXRepeat, kOwner = Object::kPathXRepeat,
+
+		// Positions after the block of the scene
+		kLeftAnimations = 40936, kRightAnimations = 44718,
+
+		// Memory of the scene
+		kWholePicture = 0x780da, kIsRight = 0x780e4, kNoTraffic = 0x780e5,
+		kHotspots = 0x78ed0, kHotspotSize = 22,
+
+		kRobotComes = 0x78286, kHealerScene = 0x78228, kRunHealerAction = 0x7833e,
+		kHealerTalk = 0x783f0, kStartRunning = 0x78484
+	};
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	int indexOf(const Object *obj) const {
+		for (int i = 0; i < ObjectManager::kObjectCount; ++i) {
+			if (_vm->_objects.get(i) == obj)
+				return i;
+		}
+		return 0;
+	}
+
+	const Object &ownerOf(const Object &obj) const {
+		return *_vm->_objects.get(CLIP<int>(obj.get(kOwner), 0, ObjectManager::kObjectCount - 1));
+	}
+
+	// The two halves
+
+	bool isRight() const { return _vm->readByte(kIsRight) != 0; }
+
+	void mirrorHotspots() {
+		for (uint32 spot = kHotspots; (int16)_vm->readWord(spot) >= 0; spot += kHotspotSize)
+			_vm->writeWord(spot, kScreenWidth - _vm->readWord(spot) - _vm->readWord(spot + 4));
+	}
+
+	void loadAnimations(uint32 pos) {
+		if (!_vm->_animations.replace(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(pos))))
+			warning("The Arcway has no background animations at %d", pos);
+	}
+
+	void setExits() {
+		_vm->setVarLong(kVarExitZones, isRight() ? 0x78e7a : 0x78e40);
+		_vm->setVarLong(kVarScreens, isRight() ? 0x78e9a : 0x78e6a);
+	}
+
+	void spawnObjects(uint32 list) {
+		_vm->setVarLong(kVarObjectList, list);
+		_vm->_objects.spawnSceneObjects();
+	}
+
+	/** Everything is further to the left in the right half */
+	void scrollObjects(int sign) { _vm->_objects.scroll(sign * -304, sign * 8); }
+
+	void enterLeft() {
+		spawnObjects(0x78dac);
+		_vm->_objects.addObstacles();
+		_vm->writeByte(kIsRight, 0);
+		setExits();
+		checkHealer();
+	}
+
+	void enterRight() {
+		_vm->mirrorBackground(kWholePicture);
+		mirrorHotspots();
+		loadAnimations(kRightAnimations);
+		spawnObjects(0x78dac);
+		scrollObjects(1);
+		_vm->writeByte(kIsRight, 0xff);
+		setExits();
+	}
+
+	void changeHalf() {
+		enum { kHeroShift = 288 };
+		const bool right = !isRight();
+		_vm->writeByte(kIsRight, right ? 0xff : 0);
+		_vm->_background.load(_vm->_scene, _vm->_scene.headerLong(0x14));
+		if (right)
+			_vm->mirrorBackground(kWholePicture);
+		loadAnimations(right ? kRightAnimations : kLeftAnimations);
+		mirrorHotspots();
+		scrollObjects(right ? 1 : -1);
+		if (!right)
+			_vm->_objects.addObstacles();
+		_vm->setVar(kVarHeroX, _vm->getVar(kVarHeroX) + (right ? -kHeroShift : kHeroShift));
+		_vm->_walker.stop();
+		setExits();
+		if (!right)
+			checkHealer();
+	}
+
+	// The healer and the packers
+
+	/** Boris moves by himself */
+	void startWaypoints(uint32 waypoints) {
+		_vm->setVarByte(kVarOnWaypoints, 0xff);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarLong(kVarWaypoints, waypoints);
+	}
+
+	void checkHealer() {
+		if (!_vm->_interface.hasItem(kCable) && !_vm->testFlag(kFlagHasBeenInside))
+			return;
+		if (!_vm->testFlag(kFlagHealerWaits))
+			return;
+		_vm->setFlag(-kFlagHealerWaits);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarByte(kVarOnWaypoints, 0xff);
+		spawnObjects(0x78dc2);
+		_vm->_objects.addObstacles();
+		_vm->writeByte(kNoTraffic, 0xff);
+		_vm->setVar(kVarMusicOverride, 8);
+		callLater(10, kHealerScene);
+	}
+
+	void spawnFlame(const Object &packer) {
+		Object *flame = _vm->_objects.spawn(0x78728, packer.get(Object::kX) - 8, packer.get(Object::kY) + 8);
+		if (flame)
+			flame->set(kOwner, indexOf(&packer));
+	}
+
+	/** The packer has turned around and is far away now */
+	void spawnFarPacker(const Object &packer) {
+		Object *far = _vm->_objects.spawn(0x78768, packer.get(Object::kX), packer.get(Object::kY));
+		if (!far)
+			return;
+		Object *flame = _vm->_objects.spawn(0x78786, far->get(Object::kX), far->get(Object::kY));
+		if (flame)
+			flame->set(kOwner, indexOf(far));
+	}
+
+	void updateFlame(Object &flame) {
+		if (flame.get(Object::kX) > kScreenWidth) {
+			flame.set(Object::kFrame, -1);
+			return;
+		}
+		const Object &packer = ownerOf(flame);
+		flame.set(Object::kFlags, flame.get(Object::kFlags) ^ Object::kHidden);
+		flame.set(Object::kX, packer.get(Object::kX) - (flame.get(Object::kFrame) == kFlameFrame ? 0 : 16));
+		flame.set(Object::kY, packer.get(Object::kY) + 8);
+	}
+
+	void updateFarFlame(Object &flame) {
+		const Object &packer = ownerOf(flame);
+		flame.set(Object::kFlags, flame.get(Object::kFlags) ^ Object::kHidden);
+		flame.set(Object::kX, packer.get(Object::kX) + 8);
+		flame.set(Object::kY, packer.get(Object::kY) + 8);
+	}
+
+	/** The packers wait in the air while Boris talks to the healer */
+	void updateFarPacker(Object &packer) {
+		if (!_vm->testFlag(kFlagHealerAsked))
+			return;
+		packer.set(kCounter, (packer.get(kCounter) + 1) & 3);
+		if (!packer.get(kCounter))
+			packer.set(Object::kSpeedX, packer.get(Object::kSpeedX) - 1);
+	}
+
+	void talk() {
+		_vm->_objects.hero().setLong(Object::kUpdate, kWalkRoutine);
+		_vm->setVar(kVarDialog, 0);
+		_vm->setVarByte(kVarHeroLocked, 0);
+		_vm->setFlag(kFlagHealerAsked);
+		// The end of the talk starts the next action
+		_vm->_interface.talk(0);
+	}
+
+	void followPackers() {
+		startWaypoints(0x78ea6);
+		Object *healer = _vm->_objects.findByFrame(kHealerFrame);
+		if (healer) {
+			healer->setLong(Object::kScript, 0x78c3a);
+			healer->setLong(Object::kScriptTimer, 0);
+		}
+		_vm->queueSpeech(69, 0x790b4);
+		callLater(95, kStartRunning);
+	}
+
+	/** A robot blocks the way, so Boris has to run */
+	void updateRobot(Object &robot) {
+		robot.set(kCounter, robot.get(kCounter) + 1);
+		if (robot.get(kCounter) < 45)
+			return;
+		robot.set(Object::kSpeedX, 0);
+		robot.set(Object::kSpeedY, 0);
+		robot.setLong(Object::kUpdate, 0);
+		_vm->_interface.heroSay(0x8024);
+		_vm->_walker.run();
+	}
+
+	void updateTraffic(Object &traffic) {
+		if (_vm->readByte(kNoTraffic)) {
+			traffic.set(Object::kFrame, -1);
+			return;
+		}
+		traffic.set(kCounter, traffic.get(kCounter) - 1);
+		if ((int16)traffic.get(kCounter) >= 0)
+			return;
+		traffic.set(kCounter, (_vm->getRandomNumber(0xffff) & 255) + 128);
+		_vm->_objects.spawn(0x787c2, isRight() ? 200 : 488, 108);
+	}
+
+public:
+	Scene17(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		// Entrances
+		case 0x78116:
+			enterLeft();
+			return true;
+		case 0x7814a:
+			enterRight();
+			return true;
+		case 0x781a2:
+			if (_vm->testFlag(kFlagRobot)) {
+				startWaypoints(0x78ebe);
+				_vm->_walker.run();
+				_vm->writeByte(kNoTraffic, 0xff);
+				callLater(50, kRobotComes);
+				_vm->setVar(kVarMusicOverride, 9);
+			}
+			enterLeft();
+			return true;
+		case 0x78646:
+			obj->set(kCounter, 32);
+			return true;
+
+		// Exits
+		case 0x7848a:
+		case 0x784e4:
+			changeHalf();
+			return true;
+		case 0x78600:
+			_vm->changeScene(16, 9);
+			return true;
+
+		// Objects
+		case 0x78652:
+			updateTraffic(*obj);
+			return true;
+		case 0x782d0:
+			updateFlame(*obj);
+			return true;
+		case 0x7834a:
+			updateFarFlame(*obj);
+			return true;
+		case 0x7836a:
+			updateFarPacker(*obj);
+			return true;
+		case 0x7829a:
+			spawnFlame(*obj);
+			return true;
+		case 0x78304:
+			spawnFarPacker(*obj);
+			return true;
+		case kRobotComes:
+			_vm->_objects.spawn(0x787a4, 0, 200);
+			return true;
+		case 0x7861a:
+			updateRobot(*obj);
+			return true;
+
+		// The healer has lost a hand
+		case kHealerScene:
+			_vm->queueSpeech(68, 0x790b0);
+			_vm->setVarByte(kVarSavedBlocked, 0xff);
+			startWaypoints(0x78eb4);
+			return true;
+		case 0x78610:
+			_vm->setVarByte(kVarHeroLocked, 0xff);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+		case 0x782c2:
+			callLater(0, kRunHealerAction);
+			return true;
+		case kRunHealerAction:
+			_vm->_interface.runAction(0);
+			return true;
+		case 0x783de:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			callLater(0, kHealerTalk);
+			return true;
+		case kHealerTalk:
+			talk();
+			return true;
+		case 0x78438:
+			followPackers();
+			return true;
+		case kStartRunning:
+			_vm->_walker.run();
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
 SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 	switch (sceneNum) {
 	case 1:
@@ -3943,6 +4255,8 @@ SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 		return new Scene15(vm);
 	case 16:
 		return new Scene16(vm);
+	case 17:
+		return new Scene17(vm);
 	case 37:
 		return new Scene37(vm);
 	default:

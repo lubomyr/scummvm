@@ -316,6 +316,14 @@ void Background::addObstacle(const Frame &frame, int left, int top, int firstRow
 	}
 }
 
+bool BackgroundAnimations::replace(const ByteArray &data) {
+	if (data.empty() || data.size() > _data.size())
+		return false;
+	memset(&_data[0], 0, _data.size());
+	memcpy(&_data[0], &data[0], data.size());
+	return true;
+}
+
 bool Background::load(const SceneData &scene, uint32 map) {
 	clear();
 	if (map)

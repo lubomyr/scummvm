@@ -669,8 +669,10 @@ void Walker::update(Object &hero) {
 
 	const Common::Point feet = heroFeet();
 	const int screenNum = _vm->getVar(kVarScreen);
+	const uint32 zones = _vm->getVarLong(kVarExitZones);
 	_vm->checkExits(feet);
-	if (_vm->getVar(kVarScreen) != screenNum)
+	// The exits of another screen are not what the player has chosen
+	if (_vm->getVar(kVarScreen) != screenNum || _vm->getVarLong(kVarExitZones) != zones)
 		_exitClicked = false;
 	if (_exitClicked && !busy()) {
 		// He may stop a few pixels before the exit that the player has chosen

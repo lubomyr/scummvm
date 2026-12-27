@@ -83,6 +83,8 @@ public:
 	ByteArray _data;
 
 	void load(const ByteArray &data) { _data = _original = data; }
+	/** Use another list in the same memory. It must not be larger, as saved games contain the changes */
+	bool replace(const ByteArray &data);
 	bool sync(Common::Serializer &s);
 };
 
