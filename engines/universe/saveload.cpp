@@ -133,7 +133,7 @@ bool UniverseEngine::syncState(Common::Serializer &s) {
 /** Only while the player has the control, as nothing else would go on after loading */
 bool UniverseEngine::canSaveGameStateCurrently(Common::U32String *msg) {
 	const Object &hero = _objects.hero();
-	const bool result = !_waiting && !_nextScene && !_gameOver.text && !_loadStream && hero.active()
+	const bool result = !_waiting && !_nextScene && !_gameOver.active && !_won && !_loadStream && hero.active()
 		&& _logic && _logic->isIdle(hero.getLong(Object::kUpdate)) && !hero.getLong(Object::kScript)
 		&& !getVarByte(kVarInputBlocked) && !getVarByte(kVarOnWaypoints) && !getVarLong(kVarWaypoints)
 		&& !getVarLong(kVarDelayedCall) && !_terminal.isMode(getVarLong(kVarMode)) && getVarLong(kVarMode) < kSceneBase;
@@ -185,7 +185,8 @@ void UniverseEngine::applyLoadedGame() {
 	Common::ScopedPtr<Common::SeekableReadStream> stream(_loadStream);
 	_loadStream = nullptr;
 	_nextScene = 0;
-	_gameOver.text = 0;
+	_gameOver.active = false;
+	_won = false;
 	clearInput();
 
 	Common::Serializer s(stream.get(), nullptr);

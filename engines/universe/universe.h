@@ -150,10 +150,12 @@ private:
 	bool _wearsSuit;
 	uint32 _gameFrameEnd;
 	struct GameOver {
-		int text;	// 0 while Boris is alive
+		bool active;
+		int text;	// 0 if there is none, -1 to show the last picture at once
 		uint32 definition;
 		int x, y;
 	} _gameOver;
+	bool _won;
 	Common::Point _mouse;
 	bool _leftClick, _rightClick;
 
@@ -179,6 +181,7 @@ private:
 	void handleKey(const Common::KeyState &key);
 	int neighbourScene(int step) const;
 	void showGameOver();
+	void showEnding();
 	void initCar();
 	void describeScene();
 	bool loadSceneFiles(int num);
@@ -220,6 +223,10 @@ public:
 	void changeScene(int num, int entrance) { setVar(kVarEntrance, entrance); _nextScene = num; }
 	/** Boris is dead. Shows an object and a text after this frame */
 	void gameOver(int text, uint32 definition, int x, int y);
+	/** The Emperor is defeated. Shows the ending after this frame */
+	void winGame() { _won = true; }
+	/** Leave the game after the last scene */
+	void finishGame();
 	/** Show another part of a large scene. The map is 0 for a normal picture */
 	void showScreen(int num, uint32 map, uint32 objectList, uint32 hotspots);
 	/** Go to a neighbour of the current screen */

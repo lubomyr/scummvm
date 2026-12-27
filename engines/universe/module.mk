@@ -3,6 +3,7 @@ MODULE := engines/universe
 MODULE_OBJS = \
 	arcade.o \
 	console.o \
+	ending.o \
 	graphics.o \
 	interface.o \
 	logic.o \

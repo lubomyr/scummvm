@@ -9956,6 +9956,667 @@ public:
 	}
 };
 
+/** The rebels attack Coros: ships pass, and explosions light up the sky */
+static void updateSkyBattle(UniverseEngine *vm, Object &battle, uint32 explosion, uint32 shipToRight, uint32 shipToLeft,
+		int shipLeft = -20, int shipRight = 340, int left = 0, int explosionMask = 255) {
+	const int kCounter = Object::kPathXRepeat;
+	battle.set(kCounter, battle.get(kCounter) - 1);
+	if (battle.get(kCounter) >= 0)
+		return;
+	battle.set(kCounter, 16 + vm->getRandomNumber(31));
+	if (vm->getRandomNumber(7)) {
+		vm->_objects.spawn(explosion, left + vm->getRandomNumber(explosionMask), vm->getRandomNumber(31));
+		return;
+	}
+	const int y = vm->getRandomNumber(31);
+	if (y & 1)
+		vm->_objects.spawn(shipToLeft, shipRight, y);
+	else
+		vm->_objects.spawn(shipToRight, shipLeft, y);
+}
+
+/** The roof of the citadel. A guard shoots at the hatch, so Boris needs his cloaking device to climb out */
+class Scene33 : public SceneLogic {
+private:
+	enum {
+		kFlagRebelDead = 117, kFlagHatchUsed = 118, kFlagSecondHalf = 119,
+		kFrameRebel = 111, kNear = 64, kShotTime = 32,
+
+		// Fields of objects
+		kCounter = Object::kPathXRepeat, kShots = Object::kPathYRepeat,
+
+		// Lists of the scene
+		kHotspots = 0x7891a, kHotspotSize = 22, kFirstHotspotX = 24, kBehindAreas = 0x78820,
+		kWholePicture = 0x780da, kHatchFrames = 0x780f6, kRebelArea = 0x786d0, kRubble = 0x78636,
+
+		// Memory of the scene. Objects are stored by their numbers
+		kHatch = 0x780e4, kBoris = 0x780e8, kGuard = 0x780ec, kShotCount = 0x780f0, kRebel = 0x780f2,
+
+		kMirroredAnimations = 40024,	// Position after the block of the scene
+		kSurprise = 0x78142	// Later call
+	};
+
+	void startScript(Object *obj, uint32 script) {
+		if (!obj)
+			return;
+		obj->setLong(Object::kScript, script);
+		obj->setLong(Object::kScriptTimer, 0);
+	}
+
+	void remember(uint32 address, const Object *obj) {
+		uint32 result = 0;
+		for (int i = 1; i < ObjectManager::kObjectCount; ++i) {
+			if (_vm->_objects.get(i) == obj)
+				result = i;
+		}
+		_vm->writeLong(address, result);
+	}
+
+	Object *recall(uint32 address) {
+		const uint32 num = _vm->readLong(address);
+		return num > 0 && num < ObjectManager::kObjectCount ? _vm->_objects.get(num) : nullptr;
+	}
+
+	bool isInvisible() const { return _vm->getVar(kVarInvisible) != 0; }
+
+	// The two halves of the roof show the same picture
+
+	bool isMirrored() const { return _vm->readWord(kHotspots) != kFirstHotspotX; }
+
+	void mirrorAreas() {
+		for (uint32 spot = kHotspots; (int16)_vm->readWord(spot) >= 0; spot += kHotspotSize)
+			_vm->writeWord(spot, kScreenWidth - _vm->readWord(spot) - _vm->readWord(spot + 4));
+		for (uint32 area = kBehindAreas; (int16)_vm->readWord(area) >= 0; area += 8) {
+			const int left = _vm->readWord(area);
+			_vm->writeWord(area, kScreenWidth - _vm->readWord(area + 4));
+			_vm->writeWord(area + 4, kScreenWidth - left);
+		}
+	}
+
+	void spawnList(uint32 list) {
+		_vm->setVarLong(kVarObjectList, list);
+		_vm->_objects.spawnSceneObjects();
+		_vm->setVarLong(kVarObjectList, 0);
+		_vm->_objects.addObstacles();
+	}
+
+	void enterUnderFire() {
+		spawnList(0x78852);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setFlag(-kFlagSecondHalf);
+		if (!isInvisible()) {
+			_vm->setVar(kVarDelay, 45);
+			_vm->setVarLong(kVarDelayedCall, kSurprise);
+		}
+	}
+
+	void enterFirstHalf() {
+		_vm->setFlag(-kFlagSecondHalf);
+		_vm->_objects.spawn(kRubble, 114, 128);
+	}
+
+	void enterSecondHalf() {
+		_vm->setFlag(kFlagSecondHalf);
+		_vm->mirrorBackground(kWholePicture);
+		mirrorAreas();
+		restoreAnimations();
+		spawnList(0x78872);
+		_vm->setVarLong(kVarExitZones, 0x788a6);
+		_vm->setVarLong(kVarScreens, 0x788bc);
+		if (_vm->testFlag(kFlagRebelDead)) {
+			killRebel();
+			Object *rebel = findRebel();
+			if (rebel)
+				rebel->setLong(Object::kScript, 0);
+		}
+	}
+
+	// The guard
+
+	void updateGuard(Object &guard) {
+		remember(kGuard, &guard);
+		guard.set(kCounter, guard.get(kCounter) - 1);
+		if (guard.get(kCounter) >= 0)
+			return;
+		startScript(&guard, 0x78748);
+		guard.set(kCounter, kShotTime);
+		guard.set(kShots, guard.get(kShots) + 1);
+		_vm->writeWord(kShotCount, guard.get(kShots));
+	}
+
+	/** The hatch protects Boris from a few shots only */
+	void hitHatch() {
+		enum { kLastShot = 6 };
+		Object *hatch = recall(kHatch);
+		if (!hatch)
+			return;
+		const int state = _vm->readWord(kShotCount) & ~1;
+		if (state < kLastShot) {
+			hatch->set(Object::kFrame, _vm->readWord(kHatchFrames + state));
+			return;
+		}
+
+		startScript(hatch, 0x787aa);
+		Object *boris = recall(kBoris);
+		if (boris) {
+			startScript(boris, 0x787c8);
+			boris->set(Object::kX, boris->get(Object::kX) + 8);
+			boris->set(Object::kSpeedX, 4);
+			boris->set(Object::kFrame, 149);
+		}
+		Object *guard = recall(kGuard);
+		if (guard)
+			guard->setLong(Object::kUpdate, 0);
+		startScript(guard, 0x7877a);
+		if (!isInvisible())
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+	}
+
+	/** Boris hides behind the hatch until nobody can see him */
+	void waitBehindHatch(Object &boris) {
+		remember(kBoris, &boris);
+		if (!isInvisible())
+			return;
+		boris.set(Object::kFrame, -1);
+		_vm->writeLong(kBoris, 0);
+		_vm->setVar(kVarHeroX, 131);
+		_vm->setVar(kVarHeroY, 162);
+		_vm->setVar(kVarHeroDepth, _vm->getVar(kVarHeroDepth) + 16);
+		_vm->setFlag(kFlagHatchUsed);
+		_vm->setVarByte(kVarInputBlocked, 0);
+	}
+
+	// The wounded rebel
+
+	Object *findRebel() {
+		Object *rebel = recall(kRebel);
+		return rebel ? rebel : _vm->_objects.findByFrame(kFrameRebel);
+	}
+
+	/** He raises his head when Boris comes near */
+	void watchHero(Object &rebel, bool isUp) {
+		const Common::Point hero(_vm->getVar(kVarHeroScreenX), _vm->getVar(kVarHeroScreenY));
+		const int distance = Walker::distance(hero, Common::Point(rebel.get(Object::kX), rebel.get(Object::kY)));
+		if (isUp ? distance < kNear : distance > kNear)
+			return;
+		startScript(&rebel, isUp ? 0x787e6 : 0x787da);
+		rebel.setLong(Object::kUpdate, isUp ? 0x78388 : 0x783bc);
+	}
+
+	void killRebel() {
+		Object *rebel = findRebel();
+		if (rebel) {
+			rebel->setLong(Object::kUpdate, 0);
+			startScript(rebel, 0x787e6);
+			rebel->set(Object::kFlags, 1);
+			rebel->setLong(Object::kFlags + 2, 0);
+		}
+		_vm->writeWord(kRebelArea + 8, 0x8011);
+		_vm->writeWord(kRebelArea + 10, 0x8012);
+		_vm->setFlag(kFlagRebelDead);
+	}
+
+
+public:
+	Scene33(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	void restoreAnimations() override {
+		if (isMirrored())
+			_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kMirroredAnimations)));
+	}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		switch (address) {
+		// Entrances
+		case 0x780fe:
+			enterUnderFire();
+			return true;
+		case 0x78152:
+			enterSecondHalf();
+			return true;
+		case 0x781de:
+			enterFirstHalf();
+			return true;
+		case 0x78200:
+			if (!_vm->testFlag(kFlagHatchUsed)) {
+				enterUnderFire();
+			} else if (_vm->testFlag(kFlagSecondHalf)) {
+				enterSecondHalf();
+			} else {
+				enterFirstHalf();
+				_vm->setFlag(kFlagSecondHalf);
+			}
+			return true;
+		case kSurprise:
+			_vm->_interface.heroSay(0x802a);
+			return true;
+
+		// The guard and the hatch
+		case 0x78282:
+			if (obj)
+				updateGuard(*obj);
+			return true;
+		case 0x782ae:
+			hitHatch();
+			return true;
+		case 0x7831e: {
+			Object *guard = _vm->_objects.lastSpawned();
+			if (guard)
+				guard->set(kCounter, kShotTime);
+			return true;
+		}
+		case 0x7832a:
+			remember(kHatch, _vm->_objects.lastSpawned());
+			return true;
+		case 0x78334:
+			if (obj)
+				waitBehindHatch(*obj);
+			return true;
+		case 0x78510:
+			if (!isInvisible())
+				_vm->gameOver(0, 0, 0, 0);
+			return true;
+
+		// The rebel
+		case 0x7837e:
+			remember(kRebel, _vm->_objects.lastSpawned());
+			return true;
+		case 0x78388:
+			if (obj)
+				watchHero(*obj, false);
+			return true;
+		case 0x783bc:
+			if (obj)
+				watchHero(*obj, true);
+			return true;
+		case 0x783f0:
+			killRebel();
+			return true;
+
+		// Back through the hatch
+		case 0x78482:
+			_vm->changeScene(31, 1);
+			return true;
+
+		case 0x78492:
+			if (obj)
+				updateSkyBattle(_vm, *obj, 0x786b2, 0x78694, 0x78676);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The square in front of the prison. Droids guard the way, but their captain can be made to destroy them */
+class Scene34 : public SceneLogic {
+private:
+	enum {
+		kFlagDroidsGone = 120, kMalfunctionMusic = 38,
+		kFrameFirst = 115, kFrameSecond = 120, kFrameThird = 129, kFrameCaptain = 139,
+		kWarnDistance = 40, kKillDistance = 32,
+		kFirstArea = 0x784f2, kAreaSize = 16, kAreaCount = 4,
+
+		// Memory of the scene
+		kWarned = 0x780c2,
+
+		// Later calls. The original speaks at once
+		kWarn = 0x78260, kAlert = 0x78274
+	};
+	Common::Point _alertPos;
+
+	void startScript(int frame, uint32 script) {
+		Object *obj = _vm->_objects.findByFrame(frame);
+		if (!obj)
+			return;
+		obj->setLong(Object::kScript, script);
+		obj->setLong(Object::kScriptTimer, 0);
+	}
+
+	void spawnList(uint32 list) {
+		_vm->setVarLong(kVarObjectList, list);
+		_vm->_objects.spawnSceneObjects();
+		_vm->setVarLong(kVarObjectList, 0);
+		_vm->_objects.addObstacles();
+	}
+
+	void describeWrecks() {
+		for (int i = 0; i < kAreaCount; ++i)
+			_vm->writeWord(kFirstArea + i * kAreaSize + 8, 0x8019);
+	}
+
+	/** They find Boris even if they cannot see him */
+	void guard(const Object &droid) {
+		const uint32 call = _vm->getVarLong(kVarDelayedCall);
+		if (call == kAlert || _vm->testFlag(kFlagDroidsGone))
+			return;
+		const Common::Point hero(_vm->getVar(kVarHeroScreenX), _vm->getVar(kVarHeroScreenY));
+		const Common::Point pos(droid.get(Object::kX), droid.get(Object::kY));
+		const int distance = Walker::distance(hero, pos + Common::Point(16, 32));
+		if (distance > kWarnDistance)
+			return;
+
+		if (distance < kKillDistance) {
+			_alertPos = pos;
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->_walker.stop();
+			_vm->setVar(kVarDelay, 0);
+			_vm->setVarLong(kVarDelayedCall, kAlert);
+		} else if (!_vm->readWord(kWarned) && !call) {
+			_vm->writeWord(kWarned, 1);
+			_vm->setVar(kVarDelay, 0);
+			_vm->setVarLong(kVarDelayedCall, kWarn);
+		}
+	}
+
+public:
+	Scene34(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		switch (address) {
+		case 0x780c4:
+			if (_vm->testFlag(kFlagDroidsGone)) {
+				spawnList(0x78776);
+				describeWrecks();
+			} else {
+				spawnList(0x78742);
+			}
+			return true;
+		case 0x7819c: {
+			Object *captain = _vm->_objects.lastSpawned();
+			if (captain)
+				captain->set(Object::kDepth, captain->get(Object::kY) - 4);
+			return true;
+		}
+
+		// The droids
+		case 0x78226:
+			if (obj)
+				guard(*obj);
+			return true;
+		case kWarn:
+			_vm->_interface.heroSay(0x8016);
+			return true;
+		case kAlert:
+			_vm->_interface.setSpeaker(_alertPos, 32, 48);
+			_vm->_interface.speak(0x8015, true);
+			_vm->gameOver(0x8018, 0x784d0, 59, 94);
+			return true;
+
+		// Boris plays with the wires of the captain
+		case 0x781ac:
+			if (!_vm->getVar(kVarInvisible)) {
+				_vm->_interface.heroSay(0x8010);
+				_vm->_objects.hero().setLong(Object::kUpdate, kWalkRoutine);
+				_vm->setVarByte(kVarOnWaypoints, 0);
+				_vm->setVarByte(kVarInputBlocked, 0);
+			}
+			return true;
+		case 0x78112: {
+			_vm->setFlag(kFlagDroidsGone);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			Object *captain = _vm->_objects.findByFrame(kFrameCaptain);
+			if (captain)
+				captain->setLong(Object::kUpdate, 0);
+			startScript(kFrameCaptain, 0x78532);
+			_vm->playMusic(kMalfunctionMusic);
+			return true;
+		}
+		case 0x7814a:
+			startScript(kFrameFirst, 0x78608);
+			return true;
+		case 0x78164:
+			startScript(kFrameSecond, 0x7861e);
+			return true;
+		case 0x7817e:
+			startScript(kFrameThird, 0x7864a);
+			_vm->setVarByte(kVarInputBlocked, 0);
+			return true;
+		case 0x78332:
+			describeWrecks();
+			return true;
+
+		case 0x782b4:
+			if (obj)
+				updateSkyBattle(_vm, *obj, 0x784b2, 0x78494, 0x78476);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The courtyard of the citadel, where the wounded Man-Brute sends Boris against the Emperor */
+class Scene35 : public SceneLogic {
+private:
+	enum {
+		kFlagTalked = 121, kFlagNoticed = 122,
+		kFrameManBrute = 111,
+		kVerbs = 24,	// Of an object, the half that is used here
+		kGlove = 0xe9f4,
+
+		// Later call
+		kNotice = 0x780c0
+	};
+
+	void forbidTalk() {
+		Object *man = _vm->_objects.findByFrame(kFrameManBrute);
+		if (man)
+			man->set(kVerbs, 0);
+	}
+
+public:
+	Scene35(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		switch (address) {
+		// Entrances
+		case 0x7809e:
+			if (_vm->testFlag(kFlagTalked))
+				forbidTalk();
+			if (!_vm->testFlag(kFlagNoticed)) {
+				_vm->setVar(kVarDelay, 4);
+				_vm->setVarLong(kVarDelayedCall, kNotice);
+			}
+			return true;
+		case 0x780dc:
+			if (_vm->testFlag(kFlagTalked))
+				forbidTalk();
+			return true;
+		case kNotice:
+			_vm->_interface.heroSay(0x8029);
+			_vm->setFlag(kFlagNoticed);
+			return true;
+		case 0x78126: {
+			Object *man = _vm->_objects.lastSpawned();
+			if (man)
+				man->set(Object::kDepth, man->get(Object::kY) - 8);
+			return true;
+		}
+
+		// The end of the talk: he gives his glove to Boris
+		case 0x780fc: {
+			Object *man = _vm->_objects.findByFrame(kFrameManBrute);
+			if (man) {
+				man->setLong(Object::kScript, 0x782a0);
+				man->setLong(Object::kScriptTimer, 0);
+				man->set(kVerbs, 0);
+			}
+			_vm->setFlag(kFlagTalked);
+			return true;
+		}
+		case 0x78136:
+			_vm->_interface.addItem(kGlove, _vm->readLong(kGlove - 4));
+			return true;
+
+		case 0x78170:
+			if (obj)
+				updateSkyBattle(_vm, *obj, 0x78272, 0x78254, 0x78236);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The temple of the Emperor, who is defeated here if Boris dares to throw the gem */
+class Scene36 : public SceneLogic {
+private:
+	enum {
+		kFlagTalked = 121, kFanfare = 39, kFrameBaron = 152,
+
+		// Later calls
+		kBaronComes = 0x7814a, kFirstTalk = 0x78172, kSecondTalk = 0x781c2
+	};
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	/** Everybody is visible in the picture */
+	void talk(int num) {
+		_vm->_objects.hero().setLong(Object::kUpdate, kWalkRoutine);
+		_vm->_interface.talk(num, false);
+	}
+
+public:
+	Scene36(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		ObjectManager &objects = _vm->_objects;
+		switch (address) {
+		case 0x78092:	// Entrance
+			if (_vm->testFlag(kFlagTalked)) {
+				objects.spawn(0x783b2, 185, 117);
+				_vm->setVarByte(kVarInputBlocked, 0xff);
+				_vm->setVar(kVarMusicOverride, kFanfare);
+			}
+			return true;
+		case 0x780c8:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+
+		// The Emperor and his guards
+		case 0x780ce:
+			objects.spawn(0x78394, 42, 36);
+			objects.spawn(0x78376, 0, 12);
+			objects.spawn(0x783ee, 8, 107);
+			objects.spawn(0x783ee, 36, 107);
+			return true;
+		case 0x78120: {	// He comes out of the temple
+			if (!obj)
+				return true;
+			const uint16 flags = obj->get(Object::kFlags);
+			if ((int16)obj->get(Object::kX) < 88) {
+				obj->set(Object::kFlags, flags | Object::kBehindFar);
+			} else {
+				obj->set(Object::kFlags, flags & ~Object::kBehindFar);
+				obj->setLong(Object::kUpdate, 0);
+			}
+			return true;
+		}
+		case 0x7813a:
+			callLater(50, kBaronComes);
+			return true;
+		case kBaronComes:
+			objects.spawn(0x7833a, 208, 186);
+			return true;
+
+		// The talks
+		case 0x78160:
+			objects.hero().setLong(Object::kUpdate, 0);
+			callLater(0, kFirstTalk);
+			return true;
+		case kFirstTalk:
+			talk(0);
+			return true;
+		case 0x78202: {	// The end of the Baron
+			Object *baron = objects.findByFrame(kFrameBaron);
+			if (baron) {
+				baron->setLong(Object::kScript, 0x785aa);
+				baron->setLong(Object::kScriptTimer, 0);
+			}
+			objects.spawn(0x783d0, 182, 34);
+			return true;
+		}
+		case 0x781b0:
+			objects.hero().setLong(Object::kUpdate, 0);
+			callLater(0, kSecondTalk);
+			return true;
+		case kSecondTalk:
+			talk(10);
+			return true;
+
+		// Boris throws the gem
+		case 0x78230:
+			if (obj) {
+				const int x = obj->get(Object::kX) - 38, y = obj->get(Object::kY) - 41;
+				objects.spawn(0x7840c, x, y);
+				objects.spawn(0x7842a, x, y + 16);
+				objects.spawn(0x78448, x + 16, y + 32);
+			}
+			return true;
+		case 0x78320:
+			_vm->winGame();
+			return true;
+		// Boris surrenders
+		case 0x78310:
+			if (obj) {
+				enum { kCounter = Object::kPathXRepeat, kFrames = 90 };
+				obj->set(kCounter, obj->get(kCounter) + 1);
+				if (obj->get(kCounter) >= kFrames)
+					obj->set(Object::kFrame, -1);
+			}
+			return true;
+		case 0x78328:
+			_vm->gameOver(-1, 0, 0, 0);
+			return true;
+
+		case 0x7828e:
+			if (obj)
+				updateSkyBattle(_vm, *obj, 0x784de, 0x784c0, 0x784a2, 190, 350, 200, 127);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The victory. Uncle George takes Boris home */
+class Scene57 : public SceneLogic {
+private:
+	enum { kStory = 0x780cc, kEnd = 0x780f8 };
+
+public:
+	Scene57(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		switch (address) {
+		case 0x78092:	// Entrance
+			_vm->setVarByte(kVarHeroLocked, 0xff);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->setVarByte(kVarCursorHidden, 0xff);
+			_vm->setVar(kVarDelay, 7);
+			_vm->setVarLong(kVarDelayedCall, kStory);
+			return true;
+		case kStory:
+			_vm->_interface.showText(0x8000);
+			_vm->_interface.showText(0x8001);
+			return true;
+		case 0x780e8:
+			_vm->setVar(kVarDelay, 100);
+			_vm->setVarLong(kVarDelayedCall, kEnd);
+			return true;
+		case kEnd:
+			_vm->finishGame();
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
 /** The huge ship swallows the car of Boris */
 class Scene55 : public SceneLogic {
 private:
@@ -10059,6 +10720,14 @@ SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 		return new Scene30(vm);
 	case 31:
 		return new Scene31(vm);
+	case 33:
+		return new Scene33(vm);
+	case 34:
+		return new Scene34(vm);
+	case 35:
+		return new Scene35(vm);
+	case 36:
+		return new Scene36(vm);
 	case 37:
 		return new Scene37(vm);
 	case 40:
@@ -10089,6 +10758,8 @@ SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 		return new Scene52(vm);
 	case 55:
 		return new Scene55(vm);
+	case 57:
+		return new Scene57(vm);
 	default:
 		return new SceneLogic(vm);
 	}

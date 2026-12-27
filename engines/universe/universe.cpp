@@ -53,7 +53,7 @@ static const Common::KeyCode kKeyCodes[] = {
 
 UniverseEngine::UniverseEngine(OSystem *syst, const ADGameDescription *gameDesc) : Engine(syst),
 	_gameDescription(gameDesc), _randomSource("Universe"), _logic(nullptr), _sceneNum(0), _nextScene(0), _waiting(0),
-	_loadStream(nullptr), _loadScene(0), _loadVersion(0), _wearsSuit(false), _gameFrameEnd(0), _gameOver(),
+	_loadStream(nullptr), _loadScene(0), _loadVersion(0), _wearsSuit(false), _gameFrameEnd(0), _gameOver(), _won(false),
 	_leftClick(false), _rightClick(false),
 	_objects(this), _music(_mixer), _walker(this), _text(_exe), _interface(this), _terminal(this) {
 	memset(_vars, 0, sizeof(_vars));
@@ -445,6 +445,7 @@ void UniverseEngine::spawnItems(bool isShown) {
 }
 
 void UniverseEngine::gameOver(int text, uint32 definition, int x, int y) {
+	_gameOver.active = true;
 	_gameOver.text = text;
 	_gameOver.definition = definition;
 	_gameOver.x = x;
@@ -465,12 +466,17 @@ void UniverseEngine::showGameOver() {
 	setVar(kVarScrollX, 0);
 	setVarLong(kVarMode, 0);
 	setVarLong(kVarDelayedCall, 0);
+	setVarLong(kVarAnimations, 0);
+	_animations.load(ByteArray());
 	_background.clear();
 	_objects.clear();
 	if (_gameOver.definition)
 		_objects.spawn(_gameOver.definition, _gameOver.x, _gameOver.y);
 	drawObjects();
-	_interface.showText(text);
+	if (text > 0)
+		_interface.showText(text);
+	else if (!text)
+		waitForClick(250);
 
 	int picture = 39;
 	for (uint32 pos = kPictureScenes; (int16)_exe.word(pos) >= 0; pos += 2) {
@@ -485,7 +491,7 @@ void UniverseEngine::showGameOver() {
 
 	if (!shouldQuit() && !_loadStream && !getMetaEngine()->listSaves(_targetName.c_str()).empty())
 		loadGameDialog();
-	_gameOver.text = 0;
+	_gameOver.active = false;
 	if (_loadStream)
 		return;
 	setVar(kVarEntrance, entrance);
@@ -918,8 +924,10 @@ Common::Error UniverseEngine::run() {
 		pollEvents();
 		updateKeys();
 
-		if (_gameOver.text)
+		if (_gameOver.active)
 			showGameOver();
+		if (_won)
+			showEnding();
 		if (_loadStream)
 			applyLoadedGame();
 
