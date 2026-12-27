@@ -19,6 +19,8 @@
  *
  */
 
+#include "common/ptr.h"
+#include "common/textconsole.h"
 #include "universe/logic.h"
 #include "universe/objects.h"
 #include "universe/starmap.h"
@@ -1870,6 +1872,8 @@ private:
 	enum { kCount = 100, kColor = 24, kTop = 50, kLines = 93 };
 	UniverseEngine *_vm;
 	int _x[kCount], _y[kCount], _z[kCount];
+	const bool _fromSide;	// They come from the left instead of the middle
+	const bool _below;	// Only the lower half of the screen
 
 	int randomCoordinate(int mask) {
 		const int value = _vm->getRandomNumber(0xffff);
@@ -1877,11 +1881,15 @@ private:
 	}
 
 public:
-	Stars(UniverseEngine *vm) : _vm(vm) {
+	Stars(UniverseEngine *vm, bool fromSide = false, bool below = false) : _vm(vm), _fromSide(fromSide), _below(below) {
 		for (int i = 0; i < kCount; ++i) {
-			_x[i] = randomCoordinate(255);
-			_y[i] = randomCoordinate(127);
+			_x[i] = fromSide ? (_vm->getRandomNumber(0xffff) + 64) & 511 : randomCoordinate(255);
+			_y[i] = randomCoordinate(fromSide ? 255 : 127);
 			_z[i] = _vm->getRandomNumber(255);
+			if (below) {
+				_x[i] |= 1;
+				_y[i] = _vm->getRandomNumber(255) | 1;
+			}
 		}
 	}
 
@@ -1889,16 +1897,20 @@ public:
 	void draw(int step, bool jump) {
 		for (int i = 0; i < kCount; ++i) {
 			const int distance = _z[i] + 32;
-			const int x = _x[i] * 64 / distance + kScreenWidth / 2, y = _y[i] * 64 / distance + kTop;
+			const int x = _x[i] * 64 / distance + (_fromSide ? 0 : kScreenWidth / 2);
+			const int y = _y[i] * 64 / distance + (_fromSide || _below ? kScreenHeight / 2 : (int)kTop);
 			_z[i] -= step;
 			if (_z[i] < 0) {
 				_z[i] &= 255;
 				if (!_z[i])
 					_z[i] = 255;
+				if (_fromSide)
+					continue;
 				_x[i] = jump ? randomCoordinate(255) : -_x[i];
-				_y[i] = jump ? randomCoordinate(127) : -_y[i];
+				if (!_below)
+					_y[i] = jump ? randomCoordinate(127) : -_y[i];
 			}
-			if (x >= 0 && x < kScreenWidth && y >= 0 && y < kLines)
+			if (x >= 0 && x < kScreenWidth && y >= 0 && y < (_fromSide || _below ? (int)kScreenHeight : (int)kLines))
 				_vm->_canvas[y * kScreenWidth + x] |= kColor;
 		}
 	}
@@ -1913,7 +1925,7 @@ private:
 
 		kFlagSecondQuadrant = 44, kFlagLanded = 42, kFlagFlying = 43,
 
-		kVarSpeed = 120, kVarFuel = 1640, kVarPlace = 1648, kVarQuadrants = 1650, kVarPlanet = 1652,
+		kVarSpeed = 120, kVarPlace = 1648, kVarQuadrants = 1650, kVarPlanet = 1652,
 		kVarPlaceText = 1662, kVarPlaceObject = 2134,
 
 		// Memory of the scene
@@ -1938,14 +1950,6 @@ private:
 	}
 
 	void startFlight() {
-		// The original sets this when the game starts
-		if (!_vm->getVar(kVarFuel)) {
-			_vm->setVar(kVarFuel, 40);
-			_vm->setVar(1634, 125);
-			_vm->setVar(1636, 70);
-			_vm->setVar(1638, 184);
-			_vm->setVar(kVarPlace, -1);
-		}
 		openQuadrant();
 		_vm->_objects.hero().setLong(Object::kUpdate, kIdle);
 		_vm->setVar(kVarSpeed, 6);
@@ -2222,9 +2226,1690 @@ public:
 	}
 };
 
+/** The Baron gets his order. Boris sees it in a vision */
+class Scene15 : public SceneLogic {
+public:
+	Scene15(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		switch (address) {
+		case 0x78092:	// Entrance
+			_vm->setVarByte(kVarHeroLocked, 0xff);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->setVarByte(kVarCursorHidden, 0xff);
+			return true;
+		case 0x780a0:	// End of the animation
+			_vm->changeScene(9, 0);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** A planet with creatures in holes, and with a hermit who likes to eat what is in them */
+class Scene10 : public SceneLogic {
+private:
+	enum {
+		kWait = Object::kPathXRepeat, kNumber = Object::kPathXPos, kStartX = Object::kPathYRepeat, kTarget = 12,
+
+		kFlagCrystal = 44, kFlagBlobs = 45, kFlagRock = 46,
+
+		// Items, in the executable. The flags of an item are before it
+		kItemBlobs = 0xe814, kItemCrystal = 0xe914, kInventory = 0x1373c, kInventorySize = 50,
+
+		// Memory of the scene
+		kThrownRock = 0x7809e, kCreatureHit = 0x78622, kCreatureHides = 0x78623, kDroidWorks = 0x78624, kAllCollected = 0x78625,
+		kCarX = 0x78626, kCarY = 0x78628, kDroidX = 0x7862a, kBlobsLeft = 0x7862c, kEmptyHoles = 0x7863a,
+		kHoleTarget = 0x78c6c, kFirstScreens = 0x78c7c
+	};
+
+	void setScript(Object &obj, uint32 script) {
+		obj.setLong(Object::kScript, script);
+		obj.setLong(Object::kScriptTimer, 0);
+	}
+
+	void placeHole(Object &hole, int num) {
+		hole.set(kNumber, num);
+		if (!((_vm->readWord(kEmptyHoles) >> num) & 1))
+			return;
+		hole.set(Object::kFrame, 136);
+		hole.setLong(Object::kScript, 0);
+		hole.setLong(Object::kUpdate, 0);
+		hole.setByte(22, 0);
+		hole.setLong(kTarget, kHoleTarget);
+		_vm->_objects.spawn(0x78ae0, hole.get(Object::kX) + 20, hole.get(Object::kY) + 40);
+	}
+
+	void updateCreature(Object &creature) {
+		if (_vm->testFlag(kFlagCrystal))
+			return;
+		if (_vm->readByte(kCreatureHit)) {
+			setScript(creature, 0x78f22);
+			creature.setLong(Object::kUpdate, 0);
+			_vm->writeWord(kCreatureHit, 0);
+			_vm->writeWord(kEmptyHoles, _vm->readWord(kEmptyHoles) | (1 << creature.get(kNumber)));
+			return;
+		}
+		if (_vm->readByte(kCreatureHides))
+			return;
+		creature.set(kWait, creature.get(kWait) - 1);
+		if (creature.get(kWait) >= 0)
+			return;
+		creature.set(kWait, _vm->getRandomNumber(511) | 32);
+		setScript(creature, 0x78eea);
+		creature.setLong(Object::kUpdate, 0);
+	}
+
+	/** Small creatures come out of the hole, up to seven */
+	void releaseBlob(Object &hole) {
+		if (_vm->readByte(kDroidWorks) || hole.get(kNumber) == 7)
+			return;
+		hole.set(kWait, hole.get(kWait) + 1);
+		if (hole.get(kWait) != 4)
+			return;
+		hole.set(kWait, 0);
+		hole.set(kNumber, hole.get(kNumber) + 1);
+		Object *blob = _vm->_objects.spawn(0x78b02, hole.get(Object::kX) - _vm->getVar(kVarScrollX), hole.get(Object::kY) - _vm->getVar(kVarScrollY) + 4);
+		if (blob)
+			blob->set(Object::kDepth, 177);
+	}
+
+	/** They hop around until the droid is there */
+	void moveBlob(Object &blob) {
+		const int x = blob.get(Object::kX);
+		if (_vm->readByte(kDroidWorks)) {
+			if (x <= -16 || x >= kScreenWidth)
+				return;
+			blob.setLong(Object::kUpdate, 0x782ca);
+			blob.setLong(Object::kPathY, 0);
+			blob.setLong(Object::kScript, 0x7901a);
+			_vm->writeWord(kBlobsLeft, _vm->readWord(kBlobsLeft) + 1);
+			return;
+		}
+		const bool right = x < 0 || (x < kScreenWidth && _vm->getRandomNumber(3) < 2);
+		blob.set(Object::kSpeedX, right ? 1 : -1);
+	}
+
+	void collectBlob(Object &blob) {
+		const int x = blob.get(Object::kX), droidX = (int16)_vm->readWord(kDroidX);
+		int speed = blob.get(Object::kSpeedX);
+		if (ABS(droidX - 4 - x) <= 16) {
+			if (speed)
+				speed += speed < 0 ? 1 : -1;
+			blob.set(Object::kSpeedX, speed);
+			if (!speed) {
+				blob.set(Object::kFrame, -1);
+				_vm->writeWord(kBlobsLeft, _vm->readWord(kBlobsLeft) - 1);
+				if (!_vm->readWord(kBlobsLeft))
+					_vm->writeByte(kAllCollected, 0xff);
+				return;
+			}
+		}
+		if (x > droidX)
+			blob.set(Object::kSpeedX, MAX(speed - 1, -5));
+		else
+			blob.set(Object::kSpeedX, MIN(speed + 1, 5));
+	}
+
+	void sendDroid() {
+		const int x = _vm->getVar(kVarHeroScreenX) - 8, y = _vm->getVar(kVarHeroScreenY) - 16;
+		Object *droid = _vm->_objects.spawn(x > 160 ? 0x78b60 : 0x78b7e, x, y);
+		if (droid)
+			droid->set(kStartX, droid->get(Object::kX) & ~3);
+	}
+
+	void moveDroid(Object &droid) {
+		droid.set(kWait, droid.get(kWait) + 1);
+		const int x = droid.get(Object::kX) & ~3;
+		if ((uint16)droid.get(kWait) < 16 && x != 160) {
+			droid.set(Object::kX, droid.get(Object::kX) + (x < 160 ? 2 : -2));
+			return;
+		}
+		droid.setLong(Object::kUpdate, 0x784fe);
+		_vm->writeWord(kDroidX, droid.get(Object::kX));
+		_vm->writeByte(kDroidWorks, 0xff);
+	}
+
+	void returnDroid(Object &droid) {
+		if (!_vm->readByte(kAllCollected))
+			return;
+		const int x = droid.get(Object::kX) & ~3, start = droid.get(kStartX);
+		if (x != start) {
+			droid.set(Object::kX, droid.get(Object::kX) + (x < start ? 2 : -2));
+			return;
+		}
+		setScript(droid, droid.get(Object::kX) > 160 ? 0x791de : 0x7920e);
+		droid.setLong(Object::kUpdate, 0);
+		_vm->_walker.idle(_vm->_objects.hero());
+		_vm->setVarByte(kVarInputBlocked, 0);
+		_vm->setVar(kVarDelay, 0);
+		_vm->setVarLong(kVarDelayedCall, 0x7856a);
+		_vm->writeWord(kDroidWorks, 0);
+	}
+
+	void takeBlobs() {
+		_vm->_objects.hero().setLong(Object::kUpdate, kWalkRoutine);
+		if (_vm->testFlag(kFlagBlobs))
+			return;
+		_vm->_interface.addItem(kItemBlobs, _vm->readLong(kItemBlobs - 4));
+		_vm->setFlag(kFlagBlobs);
+		_vm->queueSpeech(48, 0x79236);
+	}
+
+	/** The hermit gives a crystal for the blobs */
+	void swapItems() {
+		for (int i = 0; i < kInventorySize; ++i) {
+			const uint32 slot = kInventory + i * 8;
+			if (_vm->readLong(slot) != kItemBlobs)
+				continue;
+			_vm->writeLong(slot, kItemCrystal);
+			_vm->writeLong(slot + 4, _vm->readLong(kItemCrystal - 4));
+			_vm->setFlag(kFlagCrystal);
+			_vm->setFlag(-kFlagBlobs);
+			return;
+		}
+	}
+
+	void throwRock() {
+		Object *rock = _vm->_objects.spawn(0x78b24, 188, 131);
+		for (int i = 0; i < ObjectManager::kObjectCount; ++i) {
+			if (rock && _vm->_objects.get(i) == rock)
+				_vm->writeWord(kThrownRock, i);
+		}
+		if (_vm->getVarLong(kVarUsedItem)) {
+			_vm->_interface.removeUsedItem();
+			_vm->setVarLong(kVarUsedItem, 0);
+		}
+	}
+
+public:
+	Scene10(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+		switch (address) {
+		case 0x780a8:	// The creatures live at the first landing place
+			_vm->setVarLong(kVarScreens, kFirstScreens);
+			return true;
+		case 0x780b2: {	// The hermit lives at the other one
+			static const uint32 kRocks[] = { 0xe754, 0xe774, 0xe794 };
+			_vm->setFlag(-kFlagRock);
+			for (int i = 0; i < ARRAYSIZE(kRocks); ++i) {
+				if (_vm->_interface.hasItem(kRocks[i]))
+					_vm->setFlag(kFlagRock);
+			}
+			return true;
+		}
+		case 0x780a2:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+
+		case 0x7816e:
+			placeHole(*obj, 0);
+			return true;
+		case 0x781bc:
+			placeHole(*obj, 1);
+			return true;
+		case 0x781ca:
+			placeHole(*obj, 2);
+			return true;
+		case 0x78204:
+			updateCreature(*obj);
+			return true;
+		case 0x783a4:
+			releaseBlob(*obj);
+			return true;
+		case 0x78270:
+			moveBlob(*obj);
+			return true;
+		case 0x782ca:
+			collectBlob(*obj);
+			return true;
+
+		// A rock falls on a creature
+		case 0x783ea:
+			_vm->writeByte(kCreatureHides, 0xff);
+			return true;
+		case 0x78340:
+			throwRock();
+			return true;
+		case 0x78374:
+			obj->set(kWait, obj->get(kWait) + 1);
+			if (obj->get(kWait) == 18) {
+				obj->setLong(Object::kUpdate, 0);
+				obj->set(Object::kSpeedX, 0);
+			}
+			return true;
+		case 0x7838a:
+			_vm->writeByte(kCreatureHit, 0xff);
+			return true;
+		case 0x78392: {
+			obj->setLong(kTarget, kHoleTarget);
+			Object *rock = _vm->_objects.get(_vm->readWord(kThrownRock) % ObjectManager::kObjectCount);
+			rock->set(Object::kFrame, -1);
+			return true;
+		}
+		case 0x785fe:
+			_vm->queueSpeech(47, 0x79232);
+			return true;
+
+		// The droid collects the blobs
+		case 0x78468:
+			obj->setLong(Object::kUpdate, 0);
+			_vm->_walker.idle(*obj);
+			_vm->setVar(kVarDelay, 12);
+			_vm->setVarLong(kVarDelayedCall, 0x78488);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+		case 0x78488:
+			sendDroid();
+			return true;
+		case 0x784be:
+			moveDroid(*obj);
+			return true;
+		case 0x784fe:
+			returnDroid(*obj);
+			return true;
+		case 0x7856a:
+			takeBlobs();
+			return true;
+
+		// The hermit
+		case 0x781d8: {
+			const Common::Point hero(_vm->getVar(kVarHeroScreenX), _vm->getVar(kVarHeroScreenY));
+			if (Walker::distance(hero, Common::Point(obj->get(Object::kX), obj->get(Object::kY))) <= 64) {
+				obj->setLong(Object::kScript, 0x78ec2);
+				obj->setLong(Object::kUpdate, 0);
+			}
+			return true;
+		}
+		case 0x78330:
+			obj->set(Object::kDepth, 158);
+			return true;
+		case 0x78338:
+			obj->set(Object::kDepth, 138);
+			return true;
+		case 0x785ac:
+			swapItems();
+			return true;
+
+		// The car
+		case 0x78450:
+			_vm->writeWord(kCarX, obj->get(Object::kX));
+			_vm->writeWord(kCarY, obj->get(Object::kY));
+			obj->set(Object::kDepth, 118);
+			return true;
+		case 0x7842e:
+			obj->set(Object::kX, (int16)_vm->readWord(kCarX) - 18);
+			obj->set(Object::kY, (int16)_vm->readWord(kCarY) + 19);
+			return true;
+		case 0x783f2: {
+			Object *car = _vm->_objects.findByFrame(122);
+			if (car) {
+				car->set(Object::kY, car->get(Object::kY) + 1);
+				setScript(*car, 0x79164);
+			}
+			_vm->setVar(kVarDelay, 100);
+			_vm->setVarLong(kVarDelayedCall, 0x7841e);
+			return true;
+		}
+		case 0x7841e:
+			_vm->changeScene(9, 3);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** A planet with volcanoes, where aliens steal the car as soon as Boris is away */
+class Scene11 : public SceneLogic {
+private:
+	enum {
+		kWait = Object::kPathXRepeat, kCount = Object::kPathXPos, kTimer = Object::kPathYRepeat,
+
+		kFlagNoticed = 51, kFlagCarFound = 53, kFlagCarFree = 54, kFlagCarMoves = 55, kFlagCarStolen = 56,
+		kFlagAliens = 57, kFlagArmed = 59, kFlagAliensGone = 60, kFlagDroidUsed = 49, kFlagTremor = 50,
+
+		kFrameCar = 157, kSelectable = 1,
+		kDefCar = 0x78bda, kDefDroid = 0x78e44,
+
+		// Memory of the scene
+		kSearching = 0x78092, kThiefSeen = 0x78093, kDriverJumps = 0x78094, kAliensDie = 0x78095, kDroidSent = 0x78096, kDroidThere = 0x78097,
+		kAlienX = 0x78098, kAlienY = 0x7809a, kDroidX = 0x7809c, kCarX = 0x7809e, kCarY = 0x780a0, kThiefX = 0x780a2, kThiefY = 0x780a4,
+		kAlienOnCar = 0x780a6, kAlienInCar = 0x780aa,	// The numbers of these objects
+		kColumns = 0x780ae, kRows = 0x780b4
+	};
+
+	int screenX() const { return (_vm->getVar(kVarScreen) % 3) * kScreenWidth; }
+	int screenY() const { return (_vm->getVar(kVarScreen) / 3) * kScreenHeight; }
+
+	void setScript(Object &obj, uint32 script) {
+		obj.setLong(Object::kScript, script);
+		obj.setLong(Object::kScriptTimer, 0);
+	}
+
+	void remember(uint32 address, const Object *obj) {
+		for (int i = 0; obj && i < ObjectManager::kObjectCount; ++i) {
+			if (_vm->_objects.get(i) == obj)
+				_vm->writeWord(address, i);
+		}
+	}
+
+	Object &remembered(uint32 address) {
+		return *_vm->_objects.get(_vm->readWord(address) % ObjectManager::kObjectCount);
+	}
+
+	void select(Object &obj, bool state) {
+		obj.set(Object::kFlags, state ? obj.get(Object::kFlags) | kSelectable : obj.get(Object::kFlags) & ~kSelectable);
+	}
+
+	void hide(Object &obj, bool state) {
+		obj.set(Object::kFlags, state ? obj.get(Object::kFlags) | Object::kHidden : obj.get(Object::kFlags) & ~Object::kHidden);
+	}
+
+	void updateCar(Object &car) {
+		_vm->writeWord(kCarX, car.get(Object::kX));
+		_vm->writeWord(kCarY, car.get(Object::kY));
+		car.set(Object::kDepth, 118);
+	}
+
+	/** The car disappears when Boris has not seen it for a while */
+	void watchCar(Object &car) {
+		updateCar(car);
+		if (_vm->testFlag(kFlagCarFree) || _vm->_objects.isVisible(car))
+			return;
+		car.set(kWait, car.get(kWait) + 1);
+		if (car.get(kWait) != 100)
+			return;
+		hide(car, true);
+		select(car, false);
+		_vm->setFlag(kFlagCarStolen);
+		car.set(Object::kX, car.get(Object::kX) - kScreenWidth);
+		car.setLong(Object::kUpdate, 0x783cc);
+		_vm->writeByte(kSearching, 0xff);
+		_vm->_objects.spawn(0x78d78, -64 - screenX(), 300 - screenY());
+		_vm->setFlag(kFlagCarMoves);
+	}
+
+	/** The aliens drive around until Boris has had a chance to see them */
+	void moveThief(Object &thief) {
+		_vm->writeWord(kThiefX, thief.get(Object::kX));
+		_vm->writeWord(kThiefY, thief.get(Object::kY));
+		if (_vm->_objects.isVisible(thief)) {
+			_vm->writeByte(kThiefSeen, 0xff);
+			thief.set(kWait, (thief.get(kWait) + 1) & 15);
+			if (!thief.get(kWait) && _vm->_objects.heroUpdate() == kWalkRoutine)
+				_vm->queueSpeechDelayed(kFlagNoticed, 0x796ae);
+		}
+		thief.set(kTimer, (thief.get(kTimer) + 1) & 7);
+		if (!thief.get(kTimer))
+			_vm->_objects.spawn(0x78d9a, thief.get(Object::kX) + 8, thief.get(Object::kY) + 16);
+
+		if (thief.get(Object::kX) < 960)
+			return;
+		thief.set(Object::kX, -64);
+		thief.set(kWait, thief.get(kWait) + 1);
+		// They stop on the left screen in the middle, but not in front of him
+		if ((uint16)thief.get(kWait) < 2 || (!screenX() && screenY() == kScreenHeight))
+			return;
+		thief.set(Object::kFrame, -1);
+		_vm->setFlag(kFlagCarFound);
+		_vm->setFlag(-kFlagCarMoves);
+		_vm->setFlag(-kFlagCarStolen);
+		Object *car = _vm->_objects.findByFrame(kFrameCar);
+		if (!car)
+			return;
+		hide(*car, false);
+		const int x = car->get(Object::kX), y = car->get(Object::kY);
+		remember(kAlienOnCar, _vm->_objects.spawn(0x78dde, x + 2, y - 26));
+		_vm->playMusic(70);
+		remember(kAlienInCar, _vm->_objects.spawn(0x78e00, x + 8, y + 14));
+		_vm->_objects.spawn(0x78dbc, x + 84, y + 32);
+		_vm->setFlag(kFlagAliens);
+	}
+
+	/** Aliens look out of the craters, and the ground trembles */
+	void updateCrater(Object &crater) {
+		if (!_vm->readByte(kSearching) && !_vm->testFlag(kFlagCarFree)) {
+			const Common::Point hero(_vm->getVar(kVarHeroScreenX), _vm->getVar(kVarHeroScreenY));
+			const int x = crater.get(Object::kX), y = crater.get(Object::kY);
+			if (Walker::distance(hero, Common::Point(x + 40, y + 15)) >= 64) {
+				crater.set(kWait, crater.get(kWait) - 1);
+				if (crater.get(kWait) < 0) {
+					crater.set(kWait, _vm->getRandomNumber(255));
+					_vm->_objects.spawn(0x78d34, x + 8 + _vm->getRandomNumber(31), y + 4);
+				}
+			}
+		}
+
+		if (!crater.get(kTimer)) {
+			_vm->setVar(kVarScrollX, 0);
+			if (!_vm->getRandomNumber(63))
+				crater.set(kTimer, _vm->getRandomNumber(15));
+			return;
+		}
+		_vm->setVar(kVarScrollX, _vm->getRandomNumber(7));
+		crater.set(kTimer, crater.get(kTimer) - 1);
+		if (!crater.get(kTimer)) {
+			_vm->setVar(kVarScrollX, 0);
+			_vm->queueSpeech(kFlagTremor, 0x796aa);
+		}
+	}
+
+	int randomStep() {
+		return _vm->getRandomNumber(1) ? _vm->getRandomNumber(1) : -(int)_vm->getRandomNumber(1);
+	}
+
+	/** The alien beside the car walks to and fro. It would also attack in the original, but never gets to it */
+	void updateGuard(Object &guard) {
+		if (!_vm->_objects.isVisible(guard)) {
+			guard.setLong(Object::kSpeedX, 0);
+			return;
+		}
+		const int x = guard.get(Object::kX) - (int16)_vm->readWord(kColumns + (_vm->getVar(kVarScreen) % 3) * 2);
+		_vm->writeWord(kAlienX, x + 8);
+		if (x < 48 || x > 256) {
+			guard.set(Object::kSpeedX, x < 48 ? 2 : -2);
+			guard.set(kWait, 16);
+			guard.set(Object::kSpeedY, 0);
+			return;
+		}
+		const int y = guard.get(Object::kY) - (int16)_vm->readWord(kRows + (_vm->getVar(kVarScreen) / 3) * 2);
+		_vm->writeWord(kAlienY, y + 18);
+		if (_vm->readByte(kDroidSent)) {
+			fight(guard);
+			return;
+		}
+		const int speed = guard.get(Object::kSpeedY);
+		if ((speed < 0 && y < 152) || (speed >= 0 && y > 176)) {
+			guard.set(Object::kSpeedY, -speed);
+			guard.set(Object::kY, guard.get(Object::kY) - speed);
+		}
+		guard.set(kWait, guard.get(kWait) - 1);
+		if (guard.get(kWait) >= 0)
+			return;
+		guard.set(kWait, _vm->getRandomNumber(31) + 16);
+		guard.set(Object::kSpeedX, randomStep());
+		guard.set(Object::kSpeedY, randomStep());
+		guard.set(Object::kFrame, 121);
+		setScript(guard, 0x7921a);
+	}
+
+	void fight(Object &guard) {
+		guard.setLong(Object::kSpeedX, 0);
+		if (!_vm->readByte(kDroidThere))
+			return;
+		const bool left = (int16)_vm->readWord(kAlienX) > (int16)_vm->readWord(kDroidX);
+		if (_vm->readByte(kAliensDie)) {
+			// The gas of the canister is too much for them
+			setScript(guard, left ? 0x7943c : 0x79470);
+			Object &onCar = remembered(kAlienOnCar), &inCar = remembered(kAlienInCar);
+			onCar.setLong(Object::kUpdate, 0);
+			setScript(onCar, 0x794d0);
+			inCar.setLong(Object::kUpdate, 0);
+			setScript(inCar, 0x7951e);
+			Object *car = _vm->_objects.findByFrame(kFrameCar);
+			if (car)
+				select(*car, true);
+			_vm->setFlag(kFlagAliensGone);
+		} else {
+			setScript(guard, left ? 0x79400 : 0x7941e);
+		}
+		guard.setLong(Object::kUpdate, 0);
+		_vm->writeWord(kDroidSent, 0);
+	}
+
+	void sendDroid() {
+		Object *droid = _vm->_objects.spawn(kDefDroid, _vm->getVar(kVarHeroScreenX) - 8, _vm->getVar(kVarHeroScreenY) - 16);
+		if (!droid)
+			return;
+		droid->set(kWait, droid->get(Object::kX) & ~3);
+		droid->set(kTimer, droid->get(Object::kY) & ~3);
+	}
+
+	void moveDroid(Object &droid) {
+		const int alienX = (int16)_vm->readWord(kAlienX), alienY = (int16)_vm->readWord(kAlienY);
+		if (alienX < 0 || alienX >= kScreenWidth)
+			return;
+		const int x = droid.get(Object::kX), y = droid.get(Object::kY);
+		_vm->writeWord(kDroidX, x);
+		if (x != alienX)
+			droid.set(Object::kX, x + (x < alienX ? 2 : -2));
+		if (y != alienY)
+			droid.set(Object::kY, y + (y < alienY ? 1 : -1));
+		if (Walker::distance(Common::Point(alienX, alienY), Common::Point(droid.get(Object::kX), droid.get(Object::kY))) > 24)
+			return;
+
+		_vm->writeByte(kDroidThere, 0xff);
+		if (_vm->testFlag(kFlagArmed)) {
+			_vm->setFlag(kFlagCarFree);
+			_vm->setFlag(-kFlagAliens);
+			_vm->writeByte(kAliensDie, 0xff);
+			droid.setLong(Object::kUpdate, 0);
+			setScript(droid, alienX > x ? 0x7938c : 0x793c4);
+		} else {
+			droid.setLong(Object::kUpdate, 0x7889a);
+			droid.set(kCount, 8);
+			setScript(droid, 0x7937e);
+		}
+	}
+
+	void returnDroid(Object &droid) {
+		droid.set(kCount, droid.get(kCount) - 1);
+		if (droid.get(kCount) >= 0)
+			return;
+		const int x = droid.get(Object::kX), y = droid.get(Object::kY), startX = droid.get(kWait), startY = droid.get(kTimer);
+		bool moved = false;
+		if ((x & ~3) != startX) {
+			droid.set(Object::kX, x + ((x & ~3) < startX ? 4 : -4));
+			moved = true;
+		}
+		if ((y & ~1) != startY) {
+			droid.set(Object::kY, y + ((y & ~1) < startY ? 1 : -1));
+			moved = true;
+		}
+		if (moved)
+			return;
+		setScript(droid, 0x79372);
+		droid.setLong(Object::kUpdate, 0);
+		_vm->_walker.idle(_vm->_objects.hero());
+		_vm->setVar(kVarDelay, 45);
+		_vm->setVarLong(kVarDelayedCall, 0x7890a);
+	}
+
+public:
+	Scene11(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+		switch (address) {
+		case 0x780ba:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+		case 0x780c0:
+			_vm->_objects.spawn(kDefCar, 440 - screenX(), 334 - screenY());
+			_vm->_objects.addObstacles();
+			return true;
+		case 0x7827e:
+			updateCrater(*obj);
+			return true;
+
+		// The car and its thieves
+		case 0x7834e:
+			watchCar(*obj);
+			return true;
+		case 0x783cc:
+			updateCar(*obj);
+			return true;
+		case 0x783e4:
+			moveThief(*obj);
+			return true;
+		case 0x78532: {	// They bounce
+			Object *car = _vm->_objects.findByFrame(kFrameCar);
+			Object &alien = remembered(kAlienOnCar);
+			if (car) {
+				car->setLong(Object::kPathX, 0x791a2);
+				car->setLong(Object::kPathXRepeat, 0);
+			}
+			alien.setLong(Object::kPathX, 0x791a2);
+			alien.setLong(Object::kPathXRepeat, 0);
+			alien.set(Object::kFrame, 145);
+			_vm->writeByte(kDriverJumps, 0xff);
+			return true;
+		}
+		case 0x78568:
+			if (_vm->readByte(kDriverJumps)) {
+				_vm->writeByte(kDriverJumps, 0);
+				setScript(*obj, 0x791cc);
+			}
+			return true;
+		case 0x78584:
+			updateGuard(*obj);
+			return true;
+		case 0x789f8:	// One jumps out of the car
+			obj->set(Object::kDepth, 170);
+			obj->set(kWait, (obj->get(kWait) + 1) & 3);
+			if (obj->get(kWait))
+				return true;
+			obj->set(Object::kSpeedY, obj->get(Object::kSpeedY) + 1);
+			if (obj->get(Object::kSpeedY) == 4) {
+				obj->set(Object::kSpeedY, 0);
+				obj->setLong(Object::kUpdate, 0);
+				obj->set(Object::kSpeedX, -2);
+				obj->setLong(Object::kPathY, 0x79602);
+				obj->setLong(Object::kPathYRepeat, 0);
+			}
+			return true;
+
+		// The droid
+		case 0x78938:
+			_vm->setVar(kVarActionDirection, (int16)_vm->readWord(kAlienX) > _vm->getVar(kVarHeroScreenX) ? 2 : 6);
+			return true;
+		case 0x78952:
+			obj->setLong(Object::kUpdate, 0);
+			_vm->writeByte(kDroidSent, 0xff);
+			_vm->_walker.idle(*obj);
+			_vm->setVar(kVarDelay, 12);
+			_vm->setVarLong(kVarDelayedCall, 0x78984);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->setFlag(kFlagDroidUsed);
+			return true;
+		case 0x78984:
+			sendDroid();
+			return true;
+		case 0x787c0:
+			moveDroid(*obj);
+			return true;
+		case 0x7889a:
+			returnDroid(*obj);
+			return true;
+		case 0x7890a:
+			_vm->setVarByte(kVarInputBlocked, 0);
+			_vm->_objects.hero().setLong(Object::kUpdate, kWalkRoutine);
+			if (_vm->testFlag(kFlagCarFree))
+				_vm->queueSpeech(52, 0x796b2);
+			return true;
+
+		// Boris leaves
+		case 0x789bc: {
+			Object *car = _vm->_objects.findByFrame(kFrameCar);
+			if (car) {
+				car->set(Object::kY, car->get(Object::kY) + 1);
+				setScript(*car, 0x795a6);
+			}
+			_vm->setVar(kVarDelay, 100);
+			_vm->setVarLong(kVarDelayedCall, 0x789e8);
+			return true;
+		}
+		case 0x789e8:
+			_vm->changeScene(9, 3);
+			return true;
+		case 0x78a32:
+			obj->set(Object::kX, (int16)_vm->readWord(kCarX) - 18);
+			obj->set(Object::kY, (int16)_vm->readWord(kCarY) + 19);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** Snorglat calls from his ship. Who makes him angry has to fight */
+class Scene12 : public SceneLogic {
+private:
+	enum {
+		kTalking = 0x7819c, kChatter = 0x780fa, kShip = 0x783e8, kEnemy = 0x7848c, kShot = 0x78528,
+		kFlagMet = 58, kVarDialogPos = 1596, kVarStarSpeed = 120,
+
+		// Memory of the scene. The enemy follows the ship a few frames late
+		kShipY = 0x780aa, kLateY = 0x780b2, kIsHit = 0x780b4, kChatterCount = 0x780b8,
+		kFightObjects = 0x7853c, kExplosion = 0x78622, kBullet = 0x78640,
+
+		kPause = Object::kPathYRepeat, kStep = Object::kPathXRepeat, kHitTime = Object::kScriptTimer
+	};
+
+	Stars _stars;
+	bool _fighting;
+
+	/** A few words in his language come first */
+	void chatter() {
+		const int left = (int16)_vm->readWord(kChatterCount) - 1;
+		_vm->writeWord(kChatterCount, left);
+		if (left < 0) {
+			_vm->_music.stop();
+			_vm->_interface.setSpeaker(Common::Point(200, 150), 40);
+			_vm->_interface.talk(_vm->getVar(kVarDialogPos));
+			return;
+		}
+		_vm->_music.stop();
+		_vm->playMusic(62 + _vm->getRandomNumber(1));
+		_vm->setVar(kVarDelay, _vm->getRandomNumber(31) + 8);
+		_vm->setVarLong(kVarDelayedCall, kChatter);
+	}
+
+	void call(int dialog) {
+		_vm->setVarByte(kVarOnWaypoints, 0xff);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVar(kVarDialogPos, dialog);
+		_vm->_objects.hero().setLong(Object::kUpdate, kTalking);
+		_vm->writeWord(kChatterCount, 5);
+		chatter();
+	}
+
+	void startFight() {
+		_vm->setVarByte(kVarHeroLocked, 0xff);
+		_vm->setVarByte(kVarCursorHidden, 0xff);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVar(kVarStarSpeed, 64);
+		_vm->_background.clear();
+		_vm->writeLong(BackgroundAnimations::kBase, 0);
+		_vm->setVarLong(kVarObjectList, kFightObjects);
+		_vm->_objects.spawnSceneObjects();
+		_fighting = true;
+	}
+
+	void updateShip(Object &ship) {
+		_vm->writeLong(kShipY + 6, _vm->readLong(kShipY + 4));
+		_vm->writeLong(kShipY + 2, _vm->readLong(kShipY));
+		_vm->writeWord(kShipY, ship.get(Object::kY) - 8);
+		if (ship.get(Object::kY) <= 76)
+			ship.set(Object::kSpeedY, 1);
+		if (ship.get(Object::kY) >= 124)
+			ship.set(Object::kSpeedY, -1);
+
+		ship.set(kPause, ship.get(kPause) - 1);
+		if (ship.get(kPause) < 0) {
+			const uint num = _vm->getRandomNumber(0xffff);
+			ship.set(Object::kSpeedY, num & 16 ? -(int)(num & 1) : num & 1);
+			ship.set(kPause, _vm->getRandomNumber(0xffff) & 32);
+		}
+
+		if (!_vm->readByte(kIsHit))
+			return;
+		ship.set(kHitTime, ship.get(kHitTime) + 1);
+		if (ship.get(kHitTime) == 8)
+			ship.set(Object::kFrame, -1);
+		else if (ship.get(kHitTime) == 1)
+			_vm->_objects.spawn(kExplosion, ship.get(Object::kX), ship.get(Object::kY) - 8);
+	}
+
+	void updateEnemy(Object &enemy) {
+		enemy.set(kPause, enemy.get(kPause) + 1);
+		const int time = enemy.get(kPause);
+		if (time <= 128) {
+			enemy.set(kStep, (enemy.get(kStep) + 1) & 1);
+			if (enemy.get(kStep))
+				return;
+			enemy.set(Object::kX, enemy.get(Object::kX) - 1);
+		}
+
+		const int y = enemy.get(Object::kY), lateY = (int16)_vm->readWord(kLateY);
+		if (y != lateY)
+			enemy.set(Object::kY, y < lateY ? y + 1 : y - 1);
+		if ((time & 7) || _vm->readByte(kIsHit))
+			return;
+		if (time >= 112 && _vm->readWord(kShipY) >> 1 == enemy.get(Object::kY) >> 1) {
+			_vm->writeByte(kIsHit, 0xff);
+			_vm->setVar(kVarDelay, 100);
+			_vm->setVarLong(kVarDelayedCall, kShot);
+		}
+		_vm->_objects.spawn(kBullet, enemy.get(Object::kX), enemy.get(Object::kY) + 12);
+	}
+
+public:
+	Scene12(UniverseEngine *vm) : SceneLogic(vm), _stars(vm, true), _fighting(false) {}
+
+	void drawBehindObjects() override {
+		if (_fighting)
+			_stars.draw(_vm->getVar(kVarStarSpeed) >> 2, false);
+	}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+		switch (address) {
+		case 0x780ba:
+			call(_vm->testFlag(kFlagMet) ? 3 : 0);
+			_vm->setFlag(kFlagMet);
+			return true;
+		case 0x78138:
+			call(3);
+			return true;
+		case 0x78156:
+			startFight();
+			return true;
+		case kTalking:
+			return true;
+		case kChatter:
+			chatter();
+			return true;
+		case kShip:
+			updateShip(*obj);
+			return true;
+		case kEnemy:
+			updateEnemy(*obj);
+			return true;
+		case kShot:
+			// Nobody wins the fight, so go on with the talk
+			_vm->setVar(kVarEntrance, 1);
+			_vm->gameOver(0x8014, 0x7865e, 59, 88);
+			return true;
+
+		// Ends of the dialogs
+		case 0x78228:	// He lets Boris go
+			_vm->changeScene(9, 1);
+			return true;
+		case 0x78240:	// He attacks
+			_vm->changeScene(12, 2);
+			return true;
+		case 0x78258:	// To his planet
+			_vm->changeScene(14, 0);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
 bool SceneLogic::isIdle(uint32 heroUpdate) const {
 	return heroUpdate == kWalkRoutine;
 }
+
+/** The sky turns around the Wheelworld. The stars are only visible where the background is empty */
+class TurningStars {
+private:
+	enum { kCount = 100, kColor = 25, kSines = 0xfb82, kCosines = 0xfc82, kSteps = 512 };
+	UniverseEngine *_vm;
+	const bool _fromDock;	// They turn around a point below the picture
+	int _x[kCount], _y[kCount];
+	int _angle;
+
+	int randomCoordinate() {
+		const int value = _vm->getRandomNumber(0xffff);
+		if (_fromDock)
+			return value & 0x100 ? -(value & 255) - 100 : (value & 255) + 100;
+		const int distance = (value + 200) & 504;
+		return value & 0x200 ? -distance : distance;
+	}
+
+public:
+	enum { kDockHeight = 120 };
+
+	TurningStars(UniverseEngine *vm, bool fromDock = false) : _vm(vm), _fromDock(fromDock), _angle(0) {
+		for (int i = 0; i < kCount; ++i) {
+			_x[i] = randomCoordinate();
+			_y[i] = randomCoordinate();
+		}
+	}
+
+	void draw() {
+		const int sine = (int16)_vm->readWord(kSines + _angle * 2), cosine = (int16)_vm->readWord(kCosines + _angle * 2);
+		const int height = _fromDock ? (int)kDockHeight : (int)kScreenHeight;
+		for (int i = 0; i < kCount; ++i) {
+			int x = (_x[i] * cosine + _y[i] * sine) >> 16, y = (_y[i] * cosine - _x[i] * sine) >> 16;
+			if (_fromDock) {
+				x += kScreenWidth / 2;
+				y -= 110;
+			}
+			if (x < 0 || x >= kScreenWidth || y < 0 || y >= height)
+				continue;
+			const int pos = y * kScreenWidth + x;
+			if (!_vm->_background._pixels[pos])
+				_vm->_canvas[pos] = kColor;
+		}
+		_angle = (_angle + 1) % kSteps;
+	}
+};
+
+/** Boris steers the car below the ship of Snorglat, which catches it with a claw to tow it */
+class Scene14 : public SceneLogic {
+private:
+	enum {
+		kFraction = 0x10000, kSideThrust = 0x4000, kThrust = 0x2000, kMaxX = 256, kMaxY = 70, kShipTop = 90,
+		kFrameLeft = 113, kFrameCar = 115, kFrameRight = 117, kFrameClaw = 111,
+		kWait = Object::kPathXRepeat, kVarStarSpeed = 120, kJumpFrames = 8,
+
+		// Memory of the scene. The first ones have a fraction of 16 bits
+		kX = 0x7854a, kY = 0x7854e, kSpeedX = 0x78552, kSpeedY = 0x78556, kClawClosed = 0x7855a, kFlicker = 0x7855c,
+		kClaw = 0x784da, kSpeedUp = 0x784f8, kCaught = 0x7857a
+	};
+
+	Stars _stars;
+	int _jump;		// Frames since the car left, or -1
+	ByteArray _trails;
+
+	void add(uint32 address, int value) {
+		_vm->writeLong(address, _vm->readLong(address) + value);
+	}
+
+	void steer(Object &car, int x, int y) {
+		if (x) {
+			add(kSpeedX, x * kSideThrust);
+			car.set(Object::kFrame, x < 0 ? kFrameLeft : kFrameRight);
+		}
+		add(kSpeedY, y * kThrust);
+	}
+
+	void updateCar(Object &car) {
+		add(kX, _vm->readLong(kSpeedX));
+		add(kY, _vm->readLong(kSpeedY));
+		const int y = (int16)_vm->readWord(kY);
+		_vm->writeWord(kX, CLIP<int>((int16)_vm->readWord(kX), 0, kMaxX));
+		_vm->writeWord(kY, CLIP<int>(y, 0, kMaxY));
+		if (y < 0)
+			_vm->writeLong(kSpeedY, -(int32)_vm->readLong(kSpeedY));
+		car.set(Object::kX, _vm->readWord(kX));
+		car.set(Object::kY, _vm->readWord(kY) + kShipTop);
+		car.set(Object::kFrame, kFrameCar);
+
+		steer(car, _vm->keyDown(UniverseEngine::kKeyRight) - _vm->keyDown(UniverseEngine::kKeyLeft),
+			_vm->keyDown(UniverseEngine::kKeyDown) - _vm->keyDown(UniverseEngine::kKeyUp));
+		if (_vm->leftButtonDown()) {
+			const int dx = (_vm->mouse().x >> 5) - ((car.get(Object::kX) + 32) >> 5);
+			const int dy = (_vm->mouse().y >> 5) - ((car.get(Object::kY) + 13) >> 5);
+			steer(car, (dx > 0) - (dx < 0), (dy > 0) - (dy < 0));
+		}
+		if (_vm->rightClicked() && !_vm->readByte(kClawClosed) && closeClaw(car))
+			return;
+
+		_vm->writeWord(kFlicker, (_vm->readWord(kFlicker) + 1) & 1);
+		car.set(Object::kFrame, car.get(Object::kFrame) + _vm->readWord(kFlicker));
+	}
+
+	/** Returns whether it has caught the car */
+	bool closeClaw(Object &car) {
+		Object *claw = _vm->_objects.findByFrame(kFrameClaw);
+		if (!claw)
+			return false;
+		_vm->writeByte(kClawClosed, 0xff);
+		claw->set(Object::kFrame, kFrameClaw + 1);
+		claw->setLong(Object::kUpdate, kClaw);
+		claw->set(kWait, 16);
+
+		const int x = _vm->readWord(kX), y = _vm->readWord(kY);
+		if (y >= 10)
+			return false;
+		if (y > 6 || x < 122 || x >= 134) {
+			// It pushes the car away
+			_vm->writeLong(kSpeedY, ABS((int32)_vm->readLong(kSpeedY)) + kFraction);
+			return false;
+		}
+
+		car.set(Object::kX, 128);
+		car.set(Object::kY, kShipTop);
+		car.setByte(Object::kFlags, 8);
+		car.set(Object::kFrame, kFrameCar);
+		Object *both[] = { &car, claw };
+		for (int i = 0; i < ARRAYSIZE(both); ++i) {
+			both[i]->setLong(Object::kUpdate, 0);
+			both[i]->setLong(Object::kScript, kCaught);
+			both[i]->setLong(Object::kScriptTimer, 0);
+		}
+		return true;
+	}
+
+public:
+	Scene14(UniverseEngine *vm) : SceneLogic(vm), _stars(vm, false, true), _jump(-1) {}
+
+	void drawBehindObjects() override {
+		if (_jump < 0) {
+			_stars.draw(_vm->getVar(kVarStarSpeed), false);
+			return;
+		}
+		// The stars leave lines behind
+		if (!_trails.empty())
+			memcpy(_vm->_canvas, &_trails[0], _trails.size());
+		for (int i = 0; i < 16; ++i)
+			_stars.draw(4, false);
+		_trails = ByteArray(_vm->_canvas, sizeof(_vm->_canvas));
+		if (++_jump == kJumpFrames)
+			_vm->changeScene(37, 0);
+	}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+		switch (address) {
+		case 0x78120:
+			_vm->setVarByte(kVarHeroLocked, 0xff);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->setVar(kVarStarSpeed, 16);
+			_vm->writeByte(kSpeedX + 2, _vm->getRandomNumber(7) << 5);
+			_vm->writeByte(kSpeedY + 2, _vm->getRandomNumber(7) << 5);
+			return true;
+		case 0x782e4:
+			updateCar(*obj);
+			return true;
+		case kClaw:
+			obj->set(kWait, obj->get(kWait) - 1);
+			if (obj->get(kWait) < 0) {
+				obj->setLong(Object::kUpdate, 0);
+				obj->set(Object::kFrame, obj->get(Object::kFrame) - 1);
+				_vm->writeByte(kClawClosed, 0);
+			}
+			return true;
+		case 0x784ee:	// The car hangs below the ship
+			obj->setLong(Object::kUpdate, kSpeedUp);
+			return true;
+		case kSpeedUp:
+			if (_vm->getVar(kVarStarSpeed) < 32)
+				_vm->setVar(kVarStarSpeed, _vm->getVar(kVarStarSpeed) + 1);
+			else if (_jump < 0)
+				_jump = 0;
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The ship arrives at the Wheelworld */
+class Scene37 : public SceneLogic {
+private:
+	TurningStars _stars;
+
+public:
+	Scene37(UniverseEngine *vm) : SceneLogic(vm), _stars(vm) {}
+
+	void drawBehindObjects() override { _stars.draw(); }
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		enum { kAnimationData = 21060, kListSize = 18, kEnd = 0x78112 };
+		switch (address) {
+		case 0x7808c:	// Entrance
+			_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kAnimationData)));
+			if (_vm->validAddress(BackgroundAnimations::kBase, 4))
+				_vm->writeLong(BackgroundAnimations::kBase, BackgroundAnimations::kBase + kListSize);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->setVarByte(kVarCursorHidden, 0xff);
+			_vm->setVar(kVarDelay, 110);
+			_vm->setVarLong(kVarDelayedCall, kEnd);
+			return true;
+		case kEnd:
+			_vm->changeScene(16, 0);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/**
+ * Landing bays of the Wheelworld. They all use the same picture, and the entrance
+ * tells which one it is. The car stays in the bay where Boris has left it.
+ */
+class Scene16 : public SceneLogic {
+private:
+	enum {
+		kCarFrame = 147, kToolBoxFrame = 187,
+		kFlagHasHand = 61, kFlagDroidGone = 62, kFlagSeenShip = 63,
+		kHand = 0xe894, kCable = 0xe854, kCrystals = 0xe914,
+		kCounter = Object::kPathXRepeat, kItemFlags = 22,
+
+		// Positions after the block of the scene
+		kSnorglatShip = 20540, kSnorglatSprites = 44566, kDroidSprites = 56418, kPackerSprites = 59514,
+		kFleetPalette = 71078, kFleetPicture = 74004,
+
+		// Memory of the scene
+		kWholePicture = 0x78086, kIsMirrored = 0x7817c,
+		kExtraSprites = 0x78162,	// The original has the address of the map here
+		kHotspots = 0x7a7e4, kHotspotSize = 22, kStarActions1 = 0x7a8fe, kStarActions2 = 0x7a914,
+
+		kFirstTalk = 0x78bc0, kSecondTalk = 0x78c1c, kShoot = 0x78cb4, kGiveControl = 0x78390,
+		kPackerTalk = 0x78f36, kWatch = 0x78958, kBoard = 0x7946c
+	};
+
+	WheelMap _map;
+	TurningStars _stars;
+	Object *_snorglat, *_beacon, *_droid;	// They tell where they are in every frame
+	bool _watching;
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	void setScript(Object *obj, uint32 script) {
+		if (!obj)
+			return;
+		obj->setLong(Object::kScript, script);
+		obj->setLong(Object::kScriptTimer, 0);
+	}
+
+	void setPaths(Object &obj, uint32 pathX, uint32 pathY) {
+		obj.setLong(Object::kPathX, pathX);
+		obj.setLong(Object::kPathY, pathY);
+		obj.setLong(Object::kPathXRepeat, 0);
+		obj.setLong(Object::kPathYRepeat, 0);
+	}
+
+	void talk(int dialog) {
+		_vm->_objects.hero().setLong(Object::kUpdate, kWalkRoutine);
+		_vm->setVar(kVarDialog, dialog);
+		_vm->_interface.talk(dialog);
+	}
+
+	// Pictures
+
+	bool isMirrored() const { return _vm->readByte(kIsMirrored) != 0; }
+
+	void loadSprites(uint32 pos) {
+		_vm->writeLong(kExtraSprites, pos);
+		const ByteArray data = unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(pos));
+		if (!_vm->_sprites.append(data, _vm->_sprites.size()))
+			warning("The landing bay has no sprites at %d", pos);
+	}
+
+	void mirrorSprites() {
+		static const byte kFrames[] = { 156, 157, 161, 162, 163, 164 };
+		for (int i = 0; i < ARRAYSIZE(kFrames); ++i)
+			_vm->_sprites.mirror(kFrames[i]);
+	}
+
+	/** Only half of the ship is stored */
+	void drawSnorglatShip() {
+		enum { kHeight = 100, kRowSize = kScreenWidth / 16, kPlaneSize = kRowSize * kHeight, kPlanes = 6 };
+		loadSprites(kSnorglatSprites);
+		const ByteArray data = unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kSnorglatShip));
+		if (data.size() < kPlaneSize * kPlanes)
+			return;
+		for (int y = 0; y < kHeight; ++y) {
+			byte *row = _vm->_background._pixels + y * kScreenWidth;
+			for (int x = 0; x < kScreenWidth / 2; ++x) {
+				byte color = 0;
+				for (int p = 0; p < kPlanes; ++p)
+					color |= ((data[p * kPlaneSize + y * kRowSize + (x >> 3)] >> (7 - (x & 7))) & 1) << p;
+				row[x] |= color;
+				row[kScreenWidth - 1 - x] |= color;
+			}
+		}
+	}
+
+	/** Snorglat's ship hides the sky */
+	bool hasStars() const {
+		const int entrance = _vm->getVar(kVarEntrance);
+		return entrance != 0 && entrance != 4 && entrance != 8;
+	}
+
+	/** Boris cannot walk on what is in front of the sky */
+	void blockHorizon() {
+		for (int i = 0; i < TurningStars::kDockHeight * kScreenWidth; ++i)
+			_vm->_background._walkMask[i] = _vm->_background._pixels[i] != 0;
+	}
+
+	/** The foot of the control panel is an obstacle */
+	void blockControlPanel() {
+		enum { kLeft = 200, kTop = 180, kWidth = 24, kHeight = 8 };
+		for (int i = 0; i < 4; ++i) {
+			const int left = kLeft + i * 8, top = kTop - i * 3;
+			for (int y = top; y < top + kHeight; ++y) {
+				for (int x = left; x < left + kWidth; ++x)
+					_vm->_background._walkMask[y * kScreenWidth + (isMirrored() ? kScreenWidth - 1 - x : x)] = 1;
+			}
+		}
+	}
+
+	// Entrances
+
+	void setTriggers(uint32 triggers) {
+		_vm->writeLong(kSceneBase + 0x66, triggers);
+		_vm->setVarLong(kVarTriggers, triggers);
+	}
+
+	void setExits(uint32 zones, uint32 routines) {
+		_vm->setVarLong(kVarExitZones, zones);
+		_vm->setVarLong(kVarScreens, routines);
+	}
+
+	void spawnObjects(uint32 list) {
+		_vm->setVarLong(kVarObjectList, list);
+		_vm->_objects.spawnSceneObjects();
+		if (_vm->readWord(WheelMap::kBays + _vm->getVar(kVarEntrance) * 2) != _vm->getVar(WheelMap::kVarCarBay))
+			remove(_vm->_objects.findByFrame(kCarFrame));
+		_vm->_objects.addObstacles();
+	}
+
+	/** Only the bay of the droid has the cable */
+	void removeCable() { remove(_vm->_objects.findByFrame(kToolBoxFrame)); }
+
+	void remove(Object *obj) {
+		if (obj)
+			obj->set(Object::kFrame, -1);
+	}
+
+	/** Boris moves by himself first */
+	void startWaypoints(uint32 waypoints) {
+		_vm->setVarByte(kVarOnWaypoints, 0xff);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarLong(kVarWaypoints, waypoints);
+	}
+
+	void arriveWithSnorglat() {
+		drawSnorglatShip();
+		startWaypoints(0x7a1e2);
+		_vm->setVar(kVarEntrance, 4);
+		_vm->setVar(WheelMap::kVarCarBay, 4);
+		setTriggers(0x7a3ec);
+		removeCable();
+		spawnObjects(0x7a020);
+		_vm->setVarLong(kVarObjectList, 0);
+		_vm->_interface.dropItem(kCrystals);
+		_vm->setVarLong(kVarHotspots, kHotspots);
+	}
+
+	void enterBay1() {
+		removeCable();
+		spawnObjects(0x7a07c);
+		blockHorizon();
+		setExits(0x7a91a, 0x7a926);
+	}
+
+	/** Everything is the other way round here */
+	void enterBay2() {
+		_vm->mirrorBackground(kWholePicture);
+		for (uint32 spot = kHotspots; (int16)_vm->readWord(spot) >= 0; spot += kHotspotSize)
+			_vm->writeWord(spot, kScreenWidth - _vm->readWord(spot) - _vm->readWord(spot + 4));
+		_vm->writeByte(kIsMirrored, 0xff);
+		mirrorSprites();
+		if (_vm->validAddress(BackgroundAnimations::kBase, 4))
+			_vm->writeLong(BackgroundAnimations::kBase, 0);
+		removeCable();
+		spawnObjects(0x7a09c);
+		blockHorizon();
+		setTriggers(0x7a49c);
+		setExits(0x7a93a, 0x7a946);
+		_vm->writeLong(kSceneBase + 0x5e, 0x7a1d0);
+		_vm->setVarLong(kVarBehindAreas, 0x7a1d0);
+	}
+
+	/** A droid repairs something */
+	void enterBay3() {
+		loadSprites(kDroidSprites);
+		spawnObjects(0x7a0c6);
+		putCableOnTop();
+		blockHorizon();
+		setTriggers(0x7a3ec);
+		setExits(0x7a92a, 0x7a936);
+		if (!_vm->_interface.hasItem(kCable) && _vm->testFlag(kFlagDroidGone))
+			allowCable();
+	}
+
+	void enterBay4() {
+		drawSnorglatShip();
+		removeCable();
+		spawnObjects(0x7a118);
+		setTriggers(0x7a3ec);
+	}
+
+	/** Boris runs to his car while he is followed */
+	void flee() {
+		loadSprites(kPackerSprites);
+		removeCable();
+		spawnObjects(0x7a156);
+		blockHorizon();
+		startWaypoints(0x7a1f0);
+		_vm->_walker.run();
+		_vm->setVar(kVarMusicOverride, 8);
+	}
+
+	void meetPacker() {
+		_vm->setVar(WheelMap::kVarCarBay, 1);
+		_vm->setVar(kVarEntrance, 1);
+		loadSprites(kPackerSprites);
+		removeCable();
+		spawnObjects(0x7a18a);
+		blockHorizon();
+		startWaypoints(0x7a202);
+		setExits(0x7a91a, 0x7a926);
+		_vm->setVarLong(kVarObjectList, 0x7a07c);
+	}
+
+	/** The sky has no surprise any more */
+	void forgetShip() {
+		_vm->writeLong(kStarActions1, 0);
+		_vm->writeLong(kStarActions2, 0);
+		_vm->setFlag(kFlagSeenShip);
+	}
+
+	// What happens in the bays
+
+	/** The cable lies in the tool box, so the player has to find it first */
+	void putCableOnTop() {
+		Object *cable = _vm->_objects.findByFrame(kToolBoxFrame);
+		if (!cable || cable->get(kCounter))
+			return;
+		for (int i = ObjectManager::kObjectCount - 1; i > 0; --i) {
+			Object *box = _vm->_objects.get(i);
+			if (box->get(Object::kFrame) == kToolBoxFrame && box->get(kCounter)) {
+				SWAP(*box, *cable);
+				return;
+			}
+		}
+	}
+
+	void allowCable() {
+		for (int i = 1; i < ObjectManager::kObjectCount; ++i) {
+			Object *obj = _vm->_objects.get(i);
+			if (obj->get(Object::kFrame) != kToolBoxFrame || obj->get(kCounter))
+				continue;
+			obj->setByte(kItemFlags, obj->getByte(kItemFlags) | 1);
+			return;
+		}
+	}
+
+	void updateSnorglat(Object &snorglat) {
+		enum { kNear = 40 };
+		_snorglat = &snorglat;
+		if (!_beacon)
+			return;
+		const Common::Point pos(snorglat.get(Object::kX) + 8, snorglat.get(Object::kY));
+		const Common::Point beacon(_beacon->get(Object::kX), _beacon->get(Object::kY));
+		// It would shine through him
+		const int flags = _beacon->get(Object::kFlags) & ~Object::kHidden;
+		_beacon->set(Object::kFlags, Walker::distance(pos, beacon) <= kNear ? flags | Object::kHidden : flags);
+	}
+
+	void snorglatLeaves() {
+		if (!_snorglat)
+			return;
+		setScript(_snorglat, 0x79994);
+		setPaths(*_snorglat, 0x799e4, 0x79a06);
+	}
+
+	void shootBoris() {
+		enum { kFinishAction = 0x8a14 };
+		Object &hero = _vm->_objects.hero();
+		hero.setLong(Object::kUpdate, kFinishAction);
+		setScript(&hero, 0x79956);
+		_vm->setVarLong(kVarHeroPathX + 4, 0x798d8);
+		_vm->setVarLong(kVarHeroPathX, 0);
+		_vm->setVarLong(kVarHeroPathY + 4, 0x79908);
+		_vm->setVarLong(kVarHeroPathY, 0);
+		snorglatLeaves();
+	}
+
+	/** The map was closed, so Boris gets out of the car */
+	void leaveCar() {
+		enum { kDirection = 24 };
+		Object &hero = _vm->_objects.hero();
+		hero.setLong(Object::kUpdate, kWalkRoutine);
+		setScript(&hero, 0x79d5a);
+		_vm->setVarLong(kVarHeroPathX + 4, 0x79c8a);
+		_vm->setVarLong(kVarHeroPathX, 0);
+		_vm->setVarLong(kVarHeroPathY + 4, 0x79cf2);
+		_vm->setVarLong(kVarHeroPathY, 0);
+		_vm->setVar(kVarForcedDirection - 2, kDirection);
+		_vm->setVar(kVarForcedDirection, kDirection);
+		_vm->setVar(kVarDirection, kDirection);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarByte(kVarHeroOrder, 0);
+	}
+
+	/** The new ship of the Emperor passes between the stars */
+	void watchShip() {
+		enum { kShip = 0x797b8, kFrames = 256, kText = 0x8042, kShipTune = 11, kBayTune = 6 };
+		const bool animated = _vm->validAddress(BackgroundAnimations::kBase, 4);
+		const uint32 animation = animated ? _vm->readLong(BackgroundAnimations::kBase) : 0;
+		const Common::ScopedPtr<Background> picture(new Background(_vm->_background));
+		Common::Array<Object> objects;
+		for (int i = 0; i < ObjectManager::kObjectCount; ++i)
+			objects.push_back(*_vm->_objects.get(i));
+
+		_watching = true;
+		_vm->_music.stop();
+		_vm->setVarByte(kVarCursorHidden, 0xff);
+		if (animated)
+			_vm->writeLong(BackgroundAnimations::kBase, 0);
+		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(kFleetPalette), _vm->screenFormat());
+		_vm->_background.loadPicture(_vm->_scene, kFleetPicture);
+		for (int i = 1; i < ObjectManager::kObjectCount; ++i)
+			remove(_vm->_objects.get(i));
+		Object &hero = _vm->_objects.hero();
+		hero.set(Object::kFlags, hero.get(Object::kFlags) | Object::kHidden);
+		hero.setLong(Object::kUpdate, 0);
+		_vm->_objects.spawn(kShip, 10, 31);
+
+		_vm->skipFrame();
+		_vm->playMusic(kShipTune);
+		_vm->_interface.showText(kText);
+		_vm->_interface.showText(kText + 1);
+		for (int i = 0; i < kFrames && !_vm->interrupted(); ++i) {
+			_vm->skipFrame();
+			_vm->waitFrames(2);
+		}
+		_vm->waitFrames(20);
+
+		for (int i = 0; i < ObjectManager::kObjectCount; ++i)
+			*_vm->_objects.get(i) = objects[i];
+		_vm->_background = *picture;
+		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(_vm->_scene.headerLong(0)), _vm->screenFormat());
+		if (animated)
+			_vm->writeLong(BackgroundAnimations::kBase, animation);
+		_watching = false;
+		_vm->setVarByte(kVarCursorHidden, 0);
+		_vm->setVarByte(kVarInputBlocked, 0);
+		_vm->setVarByte(kVarHeroLocked, 0);
+		_vm->playMusic(kBayTune);
+	}
+
+	bool enter(uint32 address) {
+		switch (address) {
+		case 0x7820e:
+			arriveWithSnorglat();
+			break;
+		case 0x7863c:
+			enterBay1();
+			break;
+		case 0x78672:
+			enterBay2();
+			break;
+		case 0x78720:
+			enterBay3();
+			break;
+		case 0x787ba:
+			enterBay4();
+			break;
+		case 0x787f2:	// From the city, by the same exits
+			enterBay2();
+			setTriggers(0x7a454);
+			break;
+		case 0x7880a:
+			enterBay3();
+			setTriggers(0x7a40c);
+			break;
+		case 0x78822:
+			enterBay4();
+			setTriggers(0x7a40c);
+			break;
+		case 0x78838:
+			flee();
+			break;
+		case 0x78892:
+			meetPacker();
+			break;
+		default:
+			return false;
+		}
+		if (_vm->testFlag(kFlagSeenShip))
+			forgetShip();
+		return true;
+	}
+
+public:
+	Scene16(UniverseEngine *vm) : SceneLogic(vm), _map(vm), _stars(vm, true), _snorglat(nullptr), _beacon(nullptr), _droid(nullptr), _watching(false) {}
+
+	void drawBehindObjects() override {
+		if (hasStars() && !_watching)
+			_stars.draw();
+	}
+
+	void restore() override {
+		const uint32 sprites = _vm->readLong(kExtraSprites);
+		if (sprites)
+			loadSprites(sprites);
+		if (isMirrored())
+			mirrorSprites();
+	}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (_map.call(address))
+			return true;
+		if (!obj)
+			return false;
+		if (enter(address))
+			return true;
+
+		switch (address) {
+		// Objects of the entrances
+		case 0x78342:
+			obj->set(Object::kDepth, obj->get(Object::kY) - 4);
+			return true;
+		case 0x78b6e:
+			blockControlPanel();
+			return true;
+		case 0x781c0:	// The tool box is not the droid, which has the same frame
+			obj->set(kCounter, 1);
+			return true;
+		case 0x7890a:
+			if (_vm->testFlag(kFlagDroidGone))
+				remove(obj);
+			return true;
+		case 0x78d1e:
+			_beacon = obj;
+			return true;
+		case 0x78ec6:
+			_droid = obj;
+			return true;
+		case 0x78ec2:
+			remove(obj);
+			return true;
+
+		// Snorglat wants to be paid
+		case 0x78c58:
+			updateSnorglat(*obj);
+			return true;
+		case 0x78bac:
+			_vm->_objects.hero().setLong(Object::kUpdate, 0);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			callLater(100, kFirstTalk);
+			return true;
+		case kFirstTalk:
+			talk(0);
+			return true;
+		case 0x78bfa:	// He draws his gun
+			setScript(_snorglat, 0x798cc);
+			callLater(25, kSecondTalk);
+			return true;
+		case kSecondTalk:
+			talk(2);
+			return true;
+		case 0x78c92:
+			setScript(_snorglat, 0x798cc);
+			callLater(16, kShoot);
+			return true;
+		case kShoot:
+			shootBoris();
+			return true;
+		case 0x78ce6:
+			snorglatLeaves();
+			return true;
+		case 0x78d12:
+			if (_snorglat)
+				_snorglat->setByte(Object::kFlags, 0);
+			return true;
+		case 0x7838a:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+		case 0x78ea4:
+			_vm->_interface.heroSay(0x8011);
+			callLater(4, kGiveControl);
+			return true;
+		case kGiveControl:
+			_vm->setVarByte(kVarInputBlocked, 0);
+			return true;
+		case 0x78d26:	// He does not go near the edge
+			_vm->setVarByte(kVarOnWaypoints, 0);
+			_vm->_interface.heroSay(0x800e);
+			return true;
+
+		// The droid and its tool box
+		case 0x78ece:
+			setScript(_droid, 0x79e6a);
+			_vm->setFlag(kFlagDroidGone);
+			return true;
+		case 0x78eee:
+			allowCable();
+			return true;
+		case 0x794f2:
+			_vm->queueSpeech(64, 0x79504);
+			return true;
+
+		// The hurt packer
+		case 0x78f16:
+			_vm->_objects.hero().setLong(Object::kUpdate, 0);
+			callLater(0, kPackerTalk);
+			_vm->_interface.heroSay(0x8047);
+			return true;
+		case kPackerTalk:
+			talk(3);
+			return true;
+		case 0x794ba:
+			_vm->_interface.addItem(kHand, _vm->readLong(kHand - 4));
+			_vm->setFlag(kFlagHasHand);
+			return true;
+		case 0x794e0: {
+			Object *packer = _vm->_objects.findByFrame(kToolBoxFrame);
+			if (packer)
+				packer->setByte(kItemFlags + 2, 0);
+			return true;
+		}
+
+		// The sky
+		case 0x78942:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->setVarByte(kVarHeroLocked, 0xff);
+			callLater(0, kWatch);
+			return true;
+		case kWatch:
+			watchShip();
+			return true;
+		case 0x78928:
+			forgetShip();
+			return true;
+		case 0x78b36:	// The ship flies away in a flash
+			obj->set(kCounter, obj->get(kCounter) + 1);
+			if (obj->get(kCounter) >= 180) {
+				remove(obj);
+				_vm->_objects.spawn(0x797d6, 186, 48);
+				_vm->_objects.spawn(0x797d6, 214, 49);
+			}
+			return true;
+
+		// The car
+		case 0x78f72:
+			_map.open();
+			return true;
+		case WheelMap::kClosed:
+			leaveCar();
+			return true;
+		case 0x7940a:
+			_vm->changeScene(16);
+			return true;
+		case 0x79414: {	// It moves when Boris gets in
+			Object *car = _vm->_objects.findByFrame(kCarFrame);
+			if (car) {
+				car->setLong(Object::kPathY, 0x79c66);
+				car->setLong(Object::kPathYRepeat, 0);
+			}
+			return true;
+		}
+		case 0x7945e:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			callLater(0, kBoard);
+			return true;
+		case kBoard:
+			_vm->_interface.runAction(5);
+			return true;
+		case 0x79478: {
+			Object *car = _vm->_objects.findByFrame(kCarFrame);
+			if (car) {
+				setPaths(*car, 0x79b52, 0x79ba4);
+				setScript(car, 0x79f96);
+			}
+			return true;
+		}
+		case 0x794aa:
+			_vm->changeScene(22, 0);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
 
 SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 	switch (sceneNum) {
@@ -2246,6 +3931,20 @@ SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 		return new Scene8(vm);
 	case 9:
 		return new Scene9(vm);
+	case 10:
+		return new Scene10(vm);
+	case 11:
+		return new Scene11(vm);
+	case 12:
+		return new Scene12(vm);
+	case 14:
+		return new Scene14(vm);
+	case 15:
+		return new Scene15(vm);
+	case 16:
+		return new Scene16(vm);
+	case 37:
+		return new Scene37(vm);
 	default:
 		return new SceneLogic(vm);
 	}

@@ -29,20 +29,28 @@ namespace Universe {
 
 class UniverseEngine;
 
-/** The map in the car, where the player reads about places and chooses the next one */
-class StarMap {
-public:
-	// Modes of the interface, by address of the original routines
-	enum { kModeBrowse = 0x784f4, kModeRead = 0x786ac, kModeChoose = 0x7897a, kButtonCourse = 0x7892c };
-
-private:
-	enum {
-		kWidth = 256, kHeight = 219, kPlanes = 5, kPlaneSize = kWidth / 8 * kHeight,
-		kViewLeft = 40, kViewTop = 24, kViewWidth = 112, kViewHeight = 94,
-		kMaxX = 143, kMaxY = 125, kPlaceSize = 20, kFirstText = 0x8000 + 16
+/** A map on the monitors of the car. It shows texts about places, and the player can choose where to go */
+class SceneMap {
+protected:
+	/** Where a scene has its map */
+	struct Layout {
+		int width, height;
+		int maxX, maxY;		// Limits for scrolling
+		uint32 mapData, pictureData;	// Positions after the block of the scene. There may be no pictures
+		uint32 scrollAreas, places;	// Memory of the scene
+		int placeSize;
+		uint32 buttons, buttonIcons, buttonAreas;
+		// Modes of the interface, by address of the original routines
+		uint32 modeBrowse, modeRead, modeChoose, buttonCourse;
+		int firstText, courseText;
+		int markerFrame;
+		int varX, varY;
 	};
 
+	enum { kPlanes = 5, kViewLeft = 40, kViewTop = 24, kViewWidth = 112, kViewHeight = 94 };
+
 	UniverseEngine *_vm;
+	const Layout &_layout;
 	ByteArray _map, _pictures;
 
 	void draw();
@@ -54,12 +62,48 @@ private:
 	void browse();
 	void choose();
 
-public:
-	StarMap(UniverseEngine *vm);
+	/** Where the car is on the map */
+	virtual Common::Point position() const = 0;
+	/** Returns the number of a text that tells why the car cannot go there, or 0 */
+	virtual int travel(uint32 place) = 0;
 
-	void open();
+public:
+	SceneMap(UniverseEngine *vm, const Layout &layout);
+	virtual ~SceneMap() {}
+
+	virtual void open();
 	/** Run a mode or button of the map. Returns false for other addresses */
 	bool call(uint32 address);
+};
+
+/** The stars around the car */
+class StarMap : public SceneMap {
+private:
+	static const Layout kLayout;
+
+protected:
+	Common::Point position() const override;
+	int travel(uint32 place) override;
+
+public:
+	StarMap(UniverseEngine *vm) : SceneMap(vm, kLayout) {}
+};
+
+/** The Wheelworld with its landing bays */
+class WheelMap : public SceneMap {
+private:
+	static const Layout kLayout;
+
+protected:
+	Common::Point position() const override;
+	int travel(uint32 place) override;
+
+public:
+	enum { kClosed = 0x78fe6, kBays = 0x78120, kVarCarBay = 1690 };
+
+	WheelMap(UniverseEngine *vm) : SceneMap(vm, kLayout) {}
+
+	void open() override;
 };
 
 } // End of namespace Universe

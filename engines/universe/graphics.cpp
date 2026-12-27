@@ -30,6 +30,17 @@ enum {
 	kColorPlanes = 6
 };
 
+void SpriteBank::mirror(uint num) {
+	if (num >= _frames.size())
+		return;
+	Frame &frame = _frames[num];
+	for (int y = 0; y < frame.height; ++y) {
+		byte *row = &frame.pixels[y * frame.width];
+		for (int x = 0; x < frame.width / 2; ++x)
+			SWAP(row[x], row[frame.width - 1 - x]);
+	}
+}
+
 bool SpriteBank::append(const ByteArray &data, uint keep) {
 	if (keep < _frames.size())
 		_frames.resize(keep);
@@ -119,13 +130,9 @@ bool SpriteBank::append(const ByteArray &data, uint keep) {
 			if (p + 2 > listEnd)
 				return false;
 			for (int n = READ_BE_UINT16(&data[p]); n <= arg && n < (int)_frames.size(); ++n) {
-				Frame frame = _frames[n];
-				for (int y = 0; y < frame.height; ++y) {
-					byte *row = &frame.pixels[y * frame.width];
-					for (int x = 0; x < frame.width / 2; ++x)
-						SWAP(row[x], row[frame.width - 1 - x]);
-				}
+				const Frame frame = _frames[n];
 				_frames.push_back(frame);
+				mirror(_frames.size() - 1);
 			}
 			break;
 		}
@@ -256,6 +263,25 @@ bool Background::loadTiles(const SceneData &scene, uint32 map) {
 	return true;
 }
 
+void Background::mirror(const Common::Rect &area) {
+	byte *const layers[] = { _pixels, _farMask, _walkMask };
+	Common::Rect r(area);
+	r.clip(Common::Rect(kScreenWidth, kScreenHeight));
+	const bool whole = r.width() == kScreenWidth;
+	for (int i = 0; i < ARRAYSIZE(layers); ++i) {
+		for (int y = r.top; y < r.bottom; ++y) {
+			byte *row = layers[i] + y * kScreenWidth;
+			for (int x = r.left; x < (whole ? kScreenWidth / 2 : (int)r.right); ++x) {
+				byte &other = row[kScreenWidth - 1 - x];
+				if (whole)
+					SWAP(row[x], other);
+				else
+					other = row[x];
+			}
+		}
+	}
+}
+
 void Background::drawStrip(int left, int top, int height, byte planes, const byte *data) {
 	for (int p = 0; p < kColorPlanes; ++p) {
 		if (!(planes & (1 << p)))
@@ -295,7 +321,11 @@ bool Background::load(const SceneData &scene, uint32 map) {
 	if (map)
 		return loadTiles(scene, map);
 
-	const ByteArray image = unpackRNC(scene.file(), scene.filePos(scene.headerLong(0x0c)));
+	return loadPicture(scene, scene.headerLong(0x0c));
+}
+
+bool Background::loadPicture(const SceneData &scene, uint32 pos) {
+	const ByteArray image = unpackRNC(scene.file(), scene.filePos(pos));
 	if (image.size() < kPlaneSize * kColorPlanes)
 		return false;
 	loadPlanes(&image[0], image.size());

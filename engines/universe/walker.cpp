@@ -608,6 +608,13 @@ bool Walker::turnTo(Object &hero, int direction) {
 	return false;
 }
 
+void Walker::idle(Object &hero) {
+	const uint32 kIdleScripts = 0xf746;
+	_vm->setVarByte(kVarOnWaypoints, 0);
+	hero.setLong(Object::kScript, _vm->readLong(kIdleScripts + ((_vm->getVar(kVarDirection) >> 1) & 12)));
+	hero.setLong(Object::kScriptTimer, 0);
+}
+
 void Walker::stand(Object &hero) {
 	if (!hero.getLong(Object::kScript))
 		hero.set(Object::kFrame, _vm->readWord(kStandingFrames + ((_vm->getVar(kVarDirection) >> 1) & 14)));
@@ -648,7 +655,7 @@ void Walker::update(Object &hero) {
 	const bool clicked = _clicked && !blocked && !acting;
 	_clicked = false;
 	// Animations of the hero come first
-	if (hero.getLong(Object::kScript))
+	if (_vm->getVarByte(kVarHeroLocked) || hero.getLong(Object::kScript))
 		return;
 
 	if (!followWaypoints() && clicked) {
@@ -661,7 +668,10 @@ void Walker::update(Object &hero) {
 	updateBehindAreas(hero);
 
 	const Common::Point feet = heroFeet();
+	const int screenNum = _vm->getVar(kVarScreen);
 	_vm->checkExits(feet);
+	if (_vm->getVar(kVarScreen) != screenNum)
+		_exitClicked = false;
 	if (_exitClicked && !busy()) {
 		// He may stop a few pixels before the exit that the player has chosen
 		_exitClicked = false;

@@ -67,12 +67,14 @@ enum Variable {
 	kVarSceneIndex = 1440,
 	kVarScrollX = 1452,
 	kVarScrollY = 1454,
+	kVarActionDirection = 1568,
 	kVarScreen = 1458,
 	kVarPerspectiveX = 1536,
 	kVarPerspectiveY = 1538,
 	kVarPerspectiveDistance = 1540,
 	kVarPerspectiveBias = 1542,
 	kVarText = 1556,
+	kVarSeenScenes = 1398,		// One bit for every scene that has been described
 	kVarSceneText = 1558,
 	kVarDelay = 1564,		// Frames until the delayed call
 	kVarLineDelay = 1566,
@@ -80,6 +82,8 @@ enum Variable {
 	kVarTargetDepth = 1572,		// Scripts move the hero there
 	kVarPause = 1594,
 	kVarDialog = 1596,
+	kVarHeroLocked = 36,		// The hero does not walk
+	kVarCursorHidden = 42,
 	kVarOnlyWatch = 21,		// Terminals ignore the player
 	kVarHeroEffectStep = 1620,
 	kVarEntrance = 1626,
@@ -90,6 +94,8 @@ enum Variable {
 	kVarHeroY = 1870,
 	kVarHeroDepth = 1874,
 	kVarObjectList = 1902,
+	kVarScreens = 1930,		// Screens of the scene, or routines of its exits
+	kVarExitZones = 1938,
 	kVarBehindAreas = 1942,
 	kVarMode = 1954,		// Routine for what the player is doing, for every frame
 	kVarIcon = 1958,		// Routine of the last icon that was clicked
@@ -99,6 +105,7 @@ enum Variable {
 	kVarAction = 2010,
 	kVarDepthSpeed = 2014,
 	kVarUsedItem = 2018,
+	kVarPanelClosed = 2082,		// Routine for when the panel closes, if not 0
 	kVarHeroEffect = 2102,		// Routine that changes the picture of the hero, if not 0
 	kVarTriggers = 2130,
 	kVarSavedUpdate = 2154,
@@ -117,6 +124,9 @@ enum {
 };
 
 class UniverseEngine : public Engine {
+public:
+	enum Key { kKeyUp, kKeyDown, kKeyLeft, kKeyRight, kKeyCount };
+
 private:
 	const ADGameDescription *_gameDescription;
 	Common::RandomSource _randomSource;
@@ -140,7 +150,6 @@ private:
 	Common::Point _mouse;
 	bool _leftClick, _rightClick;
 
-	enum { kKeyUp, kKeyDown, kKeyLeft, kKeyRight, kKeyCount };
 	bool _keys[kKeyCount];
 
 	Object *objectAt(int var, int &field);
@@ -163,6 +172,8 @@ private:
 	void handleKey(const Common::KeyState &key);
 	int neighbourScene(int step) const;
 	void showGameOver();
+	void initCar();
+	void describeScene();
 	bool loadSceneFiles(int num);
 	bool syncState(Common::Serializer &s);
 	void applyLoadedGame();
@@ -218,11 +229,14 @@ public:
 	void callRoutine(uint32 address, Object *obj, uint32 argument = 0);
 	/** Let the scene go on without showing it */
 	void skipFrame() { drawObjects(); }
+	/** Mirror parts of the background. The list has their positions, with x and the width in bytes */
+	void mirrorBackground(uint32 list);
 
 	const Graphics::PixelFormat &screenFormat() const { return _screen.format; }
 	const Common::Point &mouse() const { return _mouse; }
 	bool clicked() const { return _leftClick; }
 	bool leftButtonDown() const;
+	bool keyDown(Key key) const { return _keys[key]; }
 	bool rightClicked() const { return _rightClick; }
 	/** Stop waiting, as the program ends or a game was loaded */
 	bool interrupted() const { return shouldQuit() || _loadStream; }

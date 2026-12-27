@@ -92,6 +92,14 @@ void ObjectManager::clearScreen() {
 	}
 }
 
+bool ObjectManager::isVisible(const Object &obj) const {
+	const Frame *frame = obj.active() ? frameOf(obj) : nullptr;
+	if (!frame || obj.hasFlag(Object::kHidden))
+		return false;
+	const int x = obj.get(Object::kX), y = obj.get(Object::kY) + frame->yOffset;
+	return x > -frame->width && x < kScreenWidth && y > -frame->height && y < kScreenHeight;
+}
+
 void ObjectManager::addObstacles() {
 	for (int i = 1; i < kObjectCount; ++i) {
 		const Object &obj = _objects[i];
@@ -664,7 +672,7 @@ void ObjectManager::drawAndUpdate() {
 	updateHeroPath(kVarHeroY, kVarHeroPathY);
 
 	// Like in the original, scripts cannot change what the hero does, although some try
-	const uint32 heroUpdate = hero().getLong(Object::kUpdate);
+	_heroUpdate = hero().getLong(Object::kUpdate);
 	hero().setLong(Object::kUpdate, 0);
 
 	const Common::Array<int> normal = drawOrder(false), onTop = drawOrder(true);
@@ -687,7 +695,7 @@ void ObjectManager::drawAndUpdate() {
 		draw(obj);
 		update(obj);
 	}
-	hero().setLong(Object::kUpdate, heroUpdate);
+	hero().setLong(Object::kUpdate, _heroUpdate);
 }
 
 } // End of namespace Universe

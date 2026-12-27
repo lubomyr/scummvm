@@ -112,7 +112,7 @@ void Target::clear() {
 	obj = nullptr;
 }
 
-Interface::Interface(UniverseEngine *vm) : _vm(vm), _hover(-1), _highlighted(-1), _panelVisible(false), _fullPanel(false), _screenOpen(false),
+Interface::Interface(UniverseEngine *vm) : _vm(vm), _hover(-1), _highlighted(-1), _panelVisible(false), _fullPanel(false), _cursorHidden(false), _screenOpen(false),
 	_brightness(2), _brightnessStep(2), _cursor(kCursorNormal), _cursorOnPanel(false), _itemFar(false), _chooseRoutine(0), _quietWhenEmpty(false), _buttonsLocked(false) {
 	memset(_panelColors, 0, sizeof(_panelColors));
 	memset(_savedCanvas, 0, sizeof(_savedCanvas));
@@ -253,6 +253,11 @@ void Interface::flashCursor(int num) {
 
 /** The colors of the cursor depend on the part of the screen it is on */
 void Interface::refreshCursor(bool force) {
+	const bool hidden = _vm->getVarByte(kVarCursorHidden) != 0;
+	if (hidden != _cursorHidden) {
+		_cursorHidden = hidden;
+		CursorMan.showMouse(!hidden);
+	}
 	const bool onPanel = _panelVisible && (_fullPanel || _vm->mouse().y >= kPanelTop);
 	if (force || onPanel != _cursorOnPanel)
 		updateCursorShape(onPanel);
@@ -288,7 +293,7 @@ void Interface::updateCursorShape(bool onPanel) {
 
 	const uint32 center = kCursorCenters + _cursor * 4;
 	CursorMan.replaceCursor(pixels, kSize, kSize, _vm->readWord(center), _vm->readWord(center + 2), transparent, &format);
-	CursorMan.showMouse(true);
+	CursorMan.showMouse(!_cursorHidden);
 }
 
 uint32 Interface::panelColor(byte color) const {
@@ -380,6 +385,11 @@ void Interface::closePanel() {
 	}
 	_lastLine = "\n";
 	refreshCursor(false);
+
+	const uint32 routine = _vm->getVarLong(kVarPanelClosed);
+	_vm->setVarLong(kVarPanelClosed, 0);
+	if (routine)
+		_vm->callRoutine(routine, &_vm->_objects.hero());
 }
 
 /** Show the inventory. The routine runs when the player clicks on an item */
@@ -585,6 +595,15 @@ void Interface::addItem(uint32 item, uint32 flags) {
 
 void Interface::removeItem(int slot) {
 	_vm->writeLong(kInventory + slot * 8, 0xffff0000);
+}
+
+void Interface::dropItem(uint32 item) {
+	for (int i = 0; i < kInventorySize; ++i) {
+		if (itemAddress(i) == item) {
+			removeItem(i);
+			return;
+		}
+	}
 }
 
 void Interface::removeUsedItem() {
@@ -1116,6 +1135,7 @@ bool Interface::runAction(int num) {
 	Object &hero = _vm->_objects.hero();
 	_vm->setVarByte(kVarInputBlocked, 0xff);
 	_vm->setVarLong(kVarAction, record);
+	_vm->setVar(kVarActionDirection, (int16)_vm->readWord(record + kActionDirection));
 	if (_vm->getVarByte(kVarActionActive))
 		_vm->restoreHeroUpdate();
 	_vm->setVarByte(kVarActionActive, 0xff);
@@ -1160,7 +1180,7 @@ bool Interface::call(uint32 address) {
 	}
 	// fall through
 	case kActionBegin: {
-		const int direction = (int16)_vm->readWord(record + kActionDirection);
+		const int direction = _vm->getVar(kVarActionDirection);
 		if (direction >= 0 && !_vm->_walker.turnTo(hero, direction * 4))
 			return true;
 		const uint32 update = actionRoutine(_vm->readLong(record + kActionUpdate));
@@ -1537,6 +1557,14 @@ uint32 Interface::chooseLine(uint32 list) {
 			return lines[_hover];
 	}
 	return 0;
+}
+
+void Interface::setSpeaker(const Common::Point &pos, int width) {
+	_target.clear();
+	_target.x = pos.x;
+	_target.y = pos.y;
+	_target.width = width;
+	_target.height = -1;
 }
 
 void Interface::talk(int num) {

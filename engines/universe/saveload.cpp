@@ -192,11 +192,19 @@ void UniverseEngine::applyLoadedGame() {
 		_exe.restore();
 		memset(_vars, 0, sizeof(_vars));
 		setVar(kVarEntrance, kFirstEntrance);
+		initCar();
 		loadScene(kFirstScene);
 		return;
 	}
 
 	setFlag(kFlagAlways);
+	// Early versions did not do this when the game started
+	initCar();
+	if (!getVarLong(kVarScreens))
+		setVarLong(kVarScreens, _scene.headerLong(0x3c));
+	if (!getVarLong(kVarExitZones))
+		setVarLong(kVarExitZones, _scene.headerLong(0x40));
+	_logic->restore();
 	updateClothes();
 	// What the player was about to do is forgotten
 	setVarLong(kVarMode, 0);

@@ -53,6 +53,8 @@ public:
 	bool append(const ByteArray &data, uint keep);
 	/** Give the hero other clothes */
 	bool replaceHero(const ByteArray &data);
+	/** Mirror a frame of the scene */
+	void mirror(uint num);
 
 	uint size() const { return _frames.size(); }
 	const Frame *get(int num) const { return num >= 0 && num < (int)_frames.size() ? &_frames[num] : nullptr; }
@@ -95,6 +97,10 @@ public:
 	void sync(Common::Serializer &s);
 	/** The map is the position of the tile numbers of a screen, or 0 for a normal picture */
 	bool load(const SceneData &scene, uint32 map);
+	/** Load a picture of a scene, by its position after the block of the scene */
+	bool loadPicture(const SceneData &scene, uint32 pos);
+	/** Copy an area to the opposite side as in a mirror. The whole width is turned around */
+	void mirror(const Common::Rect &area);
 	/** Change some bit planes of an area that is 16 pixels wide */
 	void drawStrip(int x, int y, int height, byte planes, const byte *data);
 	/** Make a part of the drawn picture permanent */

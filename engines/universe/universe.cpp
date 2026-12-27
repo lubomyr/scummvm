@@ -34,6 +34,9 @@
 
 namespace Universe {
 
+// How the screens of a scene are connected
+enum { kExitsFourWays = 0xb4 };
+
 enum {
 	kFrameRate = 25,
 	kDisplayHeight = Interface::kPanelHeight,	// The panel is partly below the scene
@@ -293,6 +296,8 @@ bool UniverseEngine::loadSceneFiles(int num) {
 		warning("Scene %d has no valid palette", num);
 	if (!_background.load(_scene, _scene.headerLong(0x14)))
 		warning("Scene %d has no valid background", num);
+	if (_scene.headerLong(0x36))
+		mirrorBackground(_scene.headerLong(0x36));
 
 	_animations.load(_scene.headerLong(0x04) ? unpackRNC(_scene.file(), _scene.filePos(_scene.headerLong(0x04))) : ByteArray());
 
@@ -318,6 +323,8 @@ bool UniverseEngine::loadScene(int num) {
 	setVar(kVarSceneIndex, num - 1);
 	setVar(kVarMusicOverride, 0);
 	setVarByte(kVarOnlyWatch, 0);
+	setVarByte(kVarHeroLocked, 0);
+	setVarByte(kVarCursorHidden, 0);
 	setVarLong(kVarHeroEffect, 0);
 	setVar(kVarScreen, _scene.headerWord(0x20));
 	setVar(kVarScrollX, _scene.headerWord(0x2a));
@@ -335,6 +342,9 @@ bool UniverseEngine::loadScene(int num) {
 	setVarLong(kVarMode, 0);
 	setVarLong(kVarDelayedCall, 0);
 	setVarLong(kVarSavedUpdate, 0);
+	setVarLong(kVarScreens, _scene.headerLong(0x3c));
+	setVarLong(kVarExitZones, _scene.headerLong(0x40));
+	setVarLong(kVarPanelClosed, 0);
 	setVarLong(kVarHotspots, _scene.headerLong(0x4c));
 	setVarLong(kVarActions, _scene.headerLong(0x56));
 	setVar(kVarSceneText, _scene.headerWord(0x54));
@@ -392,7 +402,9 @@ void UniverseEngine::scrollObjects(int screenNum, int sign) {
 /** Large scenes with square screens have items lying around */
 void UniverseEngine::spawnItems() {
 	const int screenNum = getVar(kVarScreen);
-	if (_scene.headerLong(0x14) && _scene.headerWord(0x30) == 0xa2)
+	// Scenes can have different ways to draw their background, and all but one of them place the items
+	const uint16 style = _scene.headerWord(0x30);
+	if (style == 0xa2 || style == 0xa8 || style == 0x20a)
 		_objects.spawnItems((screenNum % screenColumns()) * kScreenWidth, (screenNum / screenColumns()) * kScreenHeight);
 }
 
@@ -461,12 +473,12 @@ void UniverseEngine::showScreen(int num, uint32 map, uint32 objectList, uint32 h
 
 /** Large scenes have a table of screens instead of routines for the exits */
 void UniverseEngine::changeScreen(int direction) {
-	enum { kFourWays = 0xb4, kRing = 0x210, kRow = 0x276 };
-	const uint32 table = _scene.headerLong(0x3c);
+	enum { kRing = 0x210, kRow = 0x276 };
+	const uint32 table = getVarLong(kVarScreens);
 	const int style = _scene.headerWord(0x3a), screenNum = getVar(kVarScreen), columns = screenColumns();
 	const int heroX = getVar(kVarHeroX);
 
-	if (style == kFourWays) {
+	if (style == kExitsFourWays) {
 		const uint32 exit = table + screenNum * 44 + 12 + (direction & 3) * 8;
 		const int16 next = readWord(exit);
 		if (next < 0)
@@ -537,8 +549,9 @@ bool UniverseEngine::plainExit(uint32 address) {
 }
 
 bool UniverseEngine::findExit(const Common::Point &pos, Common::Rect &area) {
-	const uint32 zones = _scene.headerLong(0x40);
-	if (!zones || _scene.headerWord(0x3a))
+	const uint32 zones = getVarLong(kVarExitZones);
+	const uint16 style = _scene.headerWord(0x3a);
+	if (!zones || (style && style != kExitsFourWays))
 		return false;
 	for (uint32 zone = zones; (int16)readWord(zone) >= 0; zone += 10) {
 		const int left = (int16)readWord(zone), top = (int16)readWord(zone + 2), right = (int16)readWord(zone + 4), bottom = (int16)readWord(zone + 6);
@@ -551,7 +564,7 @@ bool UniverseEngine::findExit(const Common::Point &pos, Common::Rect &area) {
 }
 
 void UniverseEngine::checkExits(const Common::Point &feet) {
-	const uint32 zones = _scene.headerLong(0x40);
+	const uint32 zones = getVarLong(kVarExitZones);
 	if (!zones || _nextScene)
 		return;
 
@@ -563,8 +576,8 @@ void UniverseEngine::checkExits(const Common::Point &feet) {
 
 		if (_scene.headerWord(0x3a)) {
 			changeScreen((int16)readWord(zone + 8));
-		} else if (_scene.headerLong(0x3c)) {
-			const uint32 routine = readLong(_scene.headerLong(0x3c) + i * 4);
+		} else if (getVarLong(kVarScreens)) {
+			const uint32 routine = readLong(getVarLong(kVarScreens) + i * 4);
 			if (!plainExit(routine))
 				callRoutine(routine, &_objects.hero());
 		}
@@ -603,6 +616,14 @@ void UniverseEngine::handleKey(const Common::KeyState &key) {
 }
 
 /** Every animation has a list of frames, and these only contain what is different from the last one */
+void UniverseEngine::mirrorBackground(uint32 list) {
+	enum { kEntrySize = 8 };
+	for (; validAddress(list, kEntrySize) && (int16)readWord(list) >= 0; list += kEntrySize) {
+		const int left = readWord(list) * 8, top = readWord(list + 2);
+		_background.mirror(Common::Rect(left, top, left + readWord(list + 4) * 8, top + readWord(list + 6)));
+	}
+}
+
 void UniverseEngine::animateBackground() {
 	enum { kEntrySize = 14, kMaxEntries = 32 };
 	uint32 entry = getVarLong(kVarAnimations) ? getVarLong(kVarAnimations) : (uint32)BackgroundAnimations::kBase;
@@ -683,6 +704,31 @@ void UniverseEngine::present() {
 }
 
 /** One step of the game */
+/** The place of the car on the map, which can go everywhere from the start */
+void UniverseEngine::initCar() {
+	enum { kVarMapY = 1634, kVarPlaceX = 1636, kVarPlaceY = 1638, kVarFuel = 1640, kVarPlace = 1648, kFlagLanded = 42, kFlagFlying = 43 };
+	if (!getVar(kVarFuel)) {
+		setVar(kVarMapY, 125);
+		setVar(kVarPlaceX, 70);
+		setVar(kVarPlaceY, 184);
+		setVar(kVarFuel, 40);
+		setVar(kVarPlace, -1);
+	}
+	if (!testFlag(kFlagLanded))
+		setFlag(kFlagFlying);
+}
+
+/** The first visit to a scene starts with its description */
+void UniverseEngine::describeScene() {
+	const int index = getVar(kVarSceneIndex), pos = kVarSeenScenes + (index >> 3);
+	const byte bit = 1 << (index & 7);
+	if ((getVar(kVarSceneText) & 0xffff) == 0xffff || (getVarByte(pos) & bit))
+		return;
+	setVarByte(pos, getVarByte(pos) | bit);
+	drawObjects();
+	_interface.showText(getVar(kVarSceneText));
+}
+
 void UniverseEngine::drawFrame() {
 	if (!getVarByte(kVarPanelOpen)) {
 		if (_leftClick)
@@ -788,10 +834,9 @@ Common::Error UniverseEngine::run() {
 		first = ConfMan.getInt("boot_param");
 	else
 		setVar(kVarEntrance, kFirstEntrance);
-	if (first == 9) {	// For testing: the car can fly everywhere at once
-		setFlag(43);
+	if (first == 9)	// For testing: without the ship that stops the car
 		setVar(kVarEntrance, 1);
-	}
+	initCar();
 	if (first == 0) {
 		dumpScenes();
 		return Common::kNoError;
@@ -799,6 +844,8 @@ Common::Error UniverseEngine::run() {
 	const int slot = ConfMan.hasKey("save_slot") ? ConfMan.getInt("save_slot") : -1;
 	if ((slot < 0 || loadGameState(slot).getCode() != Common::kNoError) && !loadScene(first) && !loadScene(kFirstScene))
 		return Common::kReadingFailed;
+	if (!_loadStream)
+		describeScene();
 
 	Graphics::FrameLimiter limiter(g_system, kFrameRate);
 	while (!shouldQuit()) {
@@ -817,6 +864,7 @@ Common::Error UniverseEngine::run() {
 				loadScene(previous);
 			}
 			_nextScene = 0;
+			describeScene();
 		}
 
 		limiter.delayBeforeSwap();

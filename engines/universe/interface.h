@@ -83,6 +83,7 @@ private:
 	Common::Array<Button> _buttons;
 	int _hover, _highlighted;
 	bool _panelVisible, _fullPanel;
+	bool _cursorHidden;
 	bool _screenOpen;	// The panel belongs to the scene
 	int _brightness, _brightnessStep;
 	int _cursor;
@@ -166,6 +167,8 @@ public:
 
 	bool findTarget(const Common::Point &pos);
 	const Target &target() const { return _target; }
+	/** Answers of a dialog come from this place */
+	void setSpeaker(const Common::Point &pos, int width);
 	bool runAction(int num);
 	void resetCursor();
 	void flashCursor(int num);
@@ -186,6 +189,7 @@ public:
 
 	void addItem(uint32 item, uint32 flags);
 	void removeItem(int slot);
+	void dropItem(uint32 item);
 	/** The item that the player is using */
 	void removeUsedItem();
 	bool hasItem(uint32 item) const;

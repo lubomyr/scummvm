@@ -40,6 +40,8 @@ public:
 
 	/** Draw what is behind the objects. Called every frame */
 	virtual void drawBehindObjects() {}
+	/** Load what the scene has changed and saved games do not contain */
+	virtual void restore() {}
 	/** The hero has nothing to do, so the game can be saved */
 	virtual bool isIdle(uint32 heroUpdate) const;
 

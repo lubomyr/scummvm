@@ -114,6 +114,8 @@ public:
 	/** Turn a little. Returns true when the hero looks in this direction */
 	bool turnTo(Object &hero, int direction);
 	void stand(Object &hero);
+	/** Start the animation of the waiting hero */
+	void idle(Object &hero);
 	/** Only follow the route, without exits and clicks */
 	void updateRoute(Object &hero);
 	/** One of 32 directions */
