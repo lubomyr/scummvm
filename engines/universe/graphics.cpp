@@ -323,12 +323,12 @@ void Background::addObstacle(const Frame &frame, int left, int top, int firstRow
 	}
 }
 
-void Background::addFarShape(const Frame &frame, int left, int top) {
+void Background::addShape(byte *mask, const Frame &frame, int left, int top) {
 	for (int y = 0; y < frame.height; ++y) {
 		for (int x = 0; x < frame.width; ++x) {
 			const int dstX = left + x, dstY = top + y;
 			if (frame.pixels[y * frame.width + x] != kTransparent && dstX >= 0 && dstX < kScreenWidth && dstY >= 0 && dstY < kScreenHeight)
-				_farMask[dstY * kScreenWidth + dstX] = 1;
+				mask[dstY * kScreenWidth + dstX] = 1;
 		}
 	}
 }

@@ -1917,44 +1917,65 @@ public:
 	}
 };
 
-/** The flight in the car, with the map of the stars */
-class Scene9 : public SceneLogic {
-private:
+/** What both cars have in common: the map of the stars, the flight to a place and the way down to a planet */
+class CarFlight : public SceneLogic {
+protected:
 	enum {
-		kTime = Object::kPathXRepeat, kIdle = 0x78368, kSlowDown = 0x7837c, kSpeedUp = 0x78aec, kJump = 0x78afa,
-		kEndOfWatch = 0x78e46, kNextStory = 0x78eb6,
-
-		kFlagSecondQuadrant = 44, kFlagLanded = 42, kFlagFlying = 43,
+		kFlagLanded = 42, kFlagFlying = 43,
 
 		kVarSpeed = 120, kVarPlace = 1648, kVarQuadrants = 1650, kVarPlanet = 1652,
 		kVarPlaceText = 1662, kVarPlaceObject = 2134,
 
 		// Memory of the scene
-		kStoryObjects = 0x780ce, kPlanetObjects = 0x780da, kPlaceObjects = 0x780e6, kPlaceTextId = 0x79150,
-		kQuadrantScenes = 0x7953c,
+		kPlaceObjects = 0x780e6,
 		// Positions in the texts of the scene
 		kPageMessage = 48, kPageQuadrants = 52, kPageDangerous = 56,
 
-		kSurfaceData = 44102, kSurfaceFrames = 3, kSurfaceHeight = 100, kSurfacePlane = kScreenWidth / 8 * kSurfaceHeight
+		kSurfaceFrames = 3, kSurfaceHeight = 100, kSurfacePlane = kScreenWidth / 8 * kSurfaceHeight
 	};
 
+	/** Where a scene has its data and routines */
+	struct Layout {
+		int scene;
+		uint32 idle, slowDown, speedUp, jump, travel, watchPlayer;
+		uint32 quadrants[4];			// Options of the terminal
+		uint32 placeText, quadrantScenes;	// Memory of the scene
+		uint32 surfaceData;			// Position after the block of the scene
+		int leaveMusic, landedMusic;
+	};
+
+	const Layout &_layout;
 	Stars _stars;
 	StarMap _map;
 	ByteArray _surface;
 	int _surfaceFrame;
 
-	void openQuadrant() {
-		if (_vm->testFlag(kFlagSecondQuadrant)) {
-			_vm->writeWord(0x79482, 8);
-			_vm->setVar(kVarQuadrants, 8);
-		}
+	/** The car is on its way, or stands still */
+	virtual void startFlight() {
+		_vm->_objects.hero().setLong(Object::kUpdate, _layout.idle);
+		_vm->setVar(kVarSpeed, 6);
 	}
 
-	void startFlight() {
-		openQuadrant();
-		_vm->_objects.hero().setLong(Object::kUpdate, kIdle);
-		_vm->setVar(kVarSpeed, 6);
-		_vm->playMusic(58);
+	virtual void land() {
+		_vm->_objects.hero().setLong(Object::kUpdate, _layout.idle);
+		_vm->_interface.resetCursor();
+		_vm->setVar(kVarMusicOverride, _layout.landedMusic);
+	}
+
+	/** Show the place that the car has reached */
+	void arrive() {
+		startFlight();
+		spawnObjects(kPlaceObjects);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->writeWord(_layout.placeText, _vm->getVar(kVarPlaceText));
+		_vm->setVar(kVarSpeed, 64);
+		_vm->_objects.hero().setLong(Object::kUpdate, _layout.slowDown);
+	}
+
+	/** Look up the place. Returns true if a story waits there */
+	bool readPlace() {
+		_vm->writeLong(kPlaceObjects, _vm->getVarLong(kVarPlaceObject));
+		return (int16)_vm->readWord(kPlaceObjects) == -2;
 	}
 
 	void spawnObjects(uint32 list) {
@@ -1968,48 +1989,10 @@ private:
 		_vm->setVar(kVarDelay, frames);
 	}
 
-	/** Something is in the way, and a message comes in */
-	void startStory() {
-		_vm->setVarByte(kVarOnlyWatch, 0xff);
-		startFlight();
-		spawnObjects(kStoryObjects);
-		_vm->setVarByte(kVarInputBlocked, 0xff);
-	}
-
-	void waitForMessage(Object &obj) {
-		obj.set(kTime, obj.get(kTime) + 1);
-		if (obj.get(kTime) < 80)
-			return;
-		obj.set(Object::kSpeedY, 0);
-		obj.setLong(Object::kUpdate, 0);
-		callLater(0, kEndOfWatch);
-	}
-
-	void land() {
-		openQuadrant();
-		_vm->_objects.hero().setLong(Object::kUpdate, kIdle);
-		_vm->_interface.resetCursor();
-		_vm->setVar(kVarMusicOverride, 60);
-	}
-
-	void arrive() {
-		_vm->writeLong(kPlaceObjects, _vm->getVarLong(kVarPlaceObject));
-		if ((int16)_vm->readWord(kPlaceObjects) == -2) {
-			startStory();
-			return;
-		}
-		startFlight();
-		spawnObjects(kPlaceObjects);
-		_vm->setVarByte(kVarInputBlocked, 0xff);
-		_vm->writeWord(kPlaceTextId, _vm->getVar(kVarPlaceText));
-		_vm->setVar(kVarSpeed, 64);
-		_vm->_objects.hero().setLong(Object::kUpdate, kSlowDown);
-	}
-
 	void leave(uint32 place) {
 		_vm->setVarByte(kVarInputBlocked, 0xff);
-		_vm->_objects.hero().setLong(Object::kUpdate, kSpeedUp);
-		_vm->playMusic(59);
+		_vm->_objects.hero().setLong(Object::kUpdate, _layout.speedUp);
+		_vm->playMusic(_layout.leaveMusic);
 
 		const uint16 object = _vm->readWord(place + 12);
 		_vm->setVar(kVarPlaceObject, object);
@@ -2035,7 +2018,7 @@ private:
 		memset(_vm->_canvas, kWhite, kScreenWidth * kPictureHeight);
 		_vm->waitFrames(1);
 		_vm->setVarByte(kVarInputBlocked, 0);
-		_vm->changeScene(9, 4);
+		_vm->changeScene(_layout.scene, 4);
 	}
 
 	void descend() {
@@ -2045,7 +2028,7 @@ private:
 		_vm->setFlag(-kFlagFlying);
 		_vm->_interface.flashCursor(2);
 		_vm->_terminal.close();
-		_vm->changeScene(9, 3);
+		_vm->changeScene(_layout.scene, 3);
 	}
 
 	void ascend() {
@@ -2054,7 +2037,7 @@ private:
 		_vm->setFlag(-kFlagLanded);
 		_vm->setFlag(kFlagFlying);
 		_vm->_terminal.close();
-		_vm->changeScene(9, 4);
+		_vm->changeScene(_layout.scene, 4);
 	}
 
 	void chooseQuadrant(int num) {
@@ -2063,7 +2046,7 @@ private:
 			_vm->_terminal.showPage(kPageDangerous);
 			return;
 		}
-		const uint32 entry = kQuadrantScenes + planet * 16 + num * 4;
+		const uint32 entry = _layout.quadrantScenes + planet * 16 + num * 4;
 		const int entrance = (int16)_vm->readWord(entry), scene = (int16)_vm->readWord(entry + 2);
 		if (scene < 0) {
 			_vm->_terminal.showPage(kPageDangerous);
@@ -2075,7 +2058,7 @@ private:
 
 	void drawSurface() {
 		if (_surface.empty())
-			_surface = unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kSurfaceData));
+			_surface = unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(_layout.surfaceData));
 		_surfaceFrame = (_surfaceFrame + 1) % kSurfaceFrames;
 		const uint32 start = _surfaceFrame * kSurfacePlane * 6;
 		if (_surface.size() < start + kSurfacePlane * 6)
@@ -2089,9 +2072,10 @@ private:
 	}
 
 public:
-	Scene9(UniverseEngine *vm) : SceneLogic(vm), _stars(vm), _map(vm), _surfaceFrame(0) {}
+	CarFlight(UniverseEngine *vm, const Layout &layout, bool isSecondCar)
+		: SceneLogic(vm), _layout(layout), _stars(vm), _map(vm, isSecondCar), _surfaceFrame(0) {}
 
-	bool isIdle(uint32 heroUpdate) const override { return heroUpdate == kIdle; }
+	bool isIdle(uint32 heroUpdate) const override { return heroUpdate == _layout.idle; }
 
 	void drawBehindObjects() override {
 		if (_vm->testFlag(kFlagLanded))
@@ -2102,6 +2086,132 @@ public:
 
 	bool call(uint32 address, Object *obj, uint32 argument) override {
 		if (_map.call(address))
+			return true;
+		if (!obj)
+			return false;
+
+		if (address == _layout.idle) {	// The hero is not in the picture
+			_vm->callRoutine(kWalkRoutine, obj);
+			_vm->setVar(kVarHeroX, -180);
+			_vm->setVar(kVarHeroY, 0);
+			return true;
+		}
+		if (address == _layout.slowDown) {
+			_vm->setVar(kVarSpeed, _vm->getVar(kVarSpeed) - 2);
+			if (_vm->getVar(kVarSpeed) < 8) {
+				obj->setLong(Object::kUpdate, _layout.idle);
+				_vm->setVarByte(kVarInputBlocked, 0);
+			}
+			return true;
+		}
+		if (address == _layout.speedUp) {
+			if (_vm->getVar(kVarSpeed) < 128) {
+				_vm->setVar(kVarSpeed, _vm->getVar(kVarSpeed) + 1);
+			} else {
+				obj->setLong(Object::kUpdate, _layout.idle);
+				callLater(0, _layout.jump);
+			}
+			return true;
+		}
+		if (address == _layout.jump) {
+			jump();
+			return true;
+		}
+		if (address == _layout.travel) {
+			leave(argument);
+			return true;
+		}
+		if (address == _layout.watchPlayer) {	// The player has clicked on the large monitors
+			_vm->_interface.runAction(0);
+			_vm->setVarByte(kVarOnWaypoints, 0);
+			return true;
+		}
+		for (int i = 0; i < ARRAYSIZE(_layout.quadrants); ++i) {
+			if (address == _layout.quadrants[i]) {
+				chooseQuadrant(i);
+				return true;
+			}
+		}
+
+		// Options of the terminal
+		switch (address) {
+		case 0x78102:	// Navigate course
+			if (_vm->testFlag(kFlagFlying)) {
+				_vm->_terminal.close();
+				_map.open();
+			}
+			return true;
+		case 0x78108:
+			descend();
+			return true;
+		case 0x7810e:
+			if (_vm->testFlag(kFlagLanded))
+				_vm->_terminal.showPage(kPageQuadrants);
+			return true;
+		case 0x78114:
+			ascend();
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The flight in the first car */
+class Scene9 : public CarFlight {
+private:
+	enum {
+		kTime = Object::kPathXRepeat,
+		kEndOfWatch = 0x78e46, kNextStory = 0x78eb6,
+
+		kFlagSecondQuadrant = 44,
+
+		// Memory of the scene
+		kStoryObjects = 0x780ce, kPlanetObjects = 0x780da
+	};
+
+	static const Layout kLayout;
+
+	void openQuadrant() {
+		if (_vm->testFlag(kFlagSecondQuadrant)) {
+			_vm->writeWord(0x79482, 8);
+			_vm->setVar(kVarQuadrants, 8);
+		}
+	}
+
+	void startFlight() override {
+		openQuadrant();
+		CarFlight::startFlight();
+		_vm->playMusic(58);
+	}
+
+	void land() override {
+		openQuadrant();
+		CarFlight::land();
+	}
+
+	/** Something is in the way, and a message comes in */
+	void startStory() {
+		_vm->setVarByte(kVarOnlyWatch, 0xff);
+		startFlight();
+		spawnObjects(kStoryObjects);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+	}
+
+	void waitForMessage(Object &obj) {
+		obj.set(kTime, obj.get(kTime) + 1);
+		if (obj.get(kTime) < 80)
+			return;
+		obj.set(Object::kSpeedY, 0);
+		obj.setLong(Object::kUpdate, 0);
+		callLater(0, kEndOfWatch);
+	}
+
+public:
+	Scene9(UniverseEngine *vm) : CarFlight(vm, kLayout, false) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (CarFlight::call(address, obj, argument))
 			return true;
 		if (!obj)
 			return false;
@@ -2136,7 +2246,10 @@ public:
 			land();
 			return true;
 		case 0x782d0:
-			arrive();
+			if (readPlace())
+				startStory();
+			else
+				arrive();
 			return true;
 		case 0x78336:	// Out of the city
 			startFlight();
@@ -2145,34 +2258,6 @@ public:
 			return true;
 		case 0x78358:
 			_vm->changeScene(15, 0);
-			return true;
-
-		// The hero is not in the picture
-		case kIdle:
-			_vm->callRoutine(kWalkRoutine, obj);
-			_vm->setVar(kVarHeroX, -180);
-			_vm->setVar(kVarHeroY, 0);
-			return true;
-		case kSlowDown:
-			_vm->setVar(kVarSpeed, _vm->getVar(kVarSpeed) - 2);
-			if (_vm->getVar(kVarSpeed) < 8) {
-				obj->setLong(Object::kUpdate, kIdle);
-				_vm->setVarByte(kVarInputBlocked, 0);
-			}
-			return true;
-		case kSpeedUp:
-			if (_vm->getVar(kVarSpeed) < 128) {
-				_vm->setVar(kVarSpeed, _vm->getVar(kVarSpeed) + 1);
-			} else {
-				obj->setLong(Object::kUpdate, kIdle);
-				callLater(0, kJump);
-			}
-			return true;
-		case kJump:
-			jump();
-			return true;
-		case 0x78a4e:
-			leave(argument);
 			return true;
 
 		case 0x78e30:
@@ -2188,43 +2273,112 @@ public:
 			_vm->changeScene(12, 0);
 			return true;
 
-		// Options of the terminal
-		case 0x78102:	// Navigate course
-			if (_vm->testFlag(kFlagFlying)) {
-				_vm->_terminal.close();
-				_map.open();
-			}
+		default:
+			return false;
+		}
+	}
+};
+
+const CarFlight::Layout Scene9::kLayout = {
+	9, 0x78368, 0x7837c, 0x78aec, 0x78afa, 0x78a4e, 0x7907a, { 0x78fc6, 0x78fca, 0x78fce, 0x78fd2 },
+	0x79150, 0x7953c, 44102, 59, 60
+};
+
+/** The car from the liner. It leads to other planets, and later to a ship that waits for Boris */
+class Scene45 : public CarFlight {
+private:
+	enum {
+		kTime = Object::kPathXRepeat, kWatchTime = 180,
+		kFlagReady1 = 140, kFlagReady2 = 142,
+		kVarMapY = 1634, kVarPlaceX = 1636, kVarPlaceY = 1638,
+		kStorySprites = 24258, kMessage = 0x8030,
+		// Later calls
+		kReadMessage = 0x78318, kNextStory = 0x783b0
+	};
+
+	static const Layout kLayout;
+
+	/** Something large flies past, when Boris is ready for it */
+	void startStory() {
+		if (!_vm->testFlag(kFlagReady1) || !_vm->testFlag(kFlagReady2)) {
+			arrive();
+			return;
+		}
+		startFlight();
+		const ByteArray data = unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kStorySprites));
+		if (!_vm->_sprites.append(data, _vm->_sprites.size()))
+			warning("The flight has no sprites at %d", kStorySprites);
+		_vm->setVarByte(kVarOnlyWatch, 0xff);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarByte(kVarCursorHidden, 0xff);
+		_vm->_objects.spawn(0x7902e, -180, 0);
+		_vm->_objects.spawn(0x790d8, -180, 88);
+	}
+
+public:
+	Scene45(UniverseEngine *vm) : CarFlight(vm, kLayout, true) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (CarFlight::call(address, obj, argument))
 			return true;
-		case 0x78108:
-			descend();
+		if (!obj)
+			return false;
+
+		switch (address) {
+		// Entrances
+		case 0x7814c:
+			startStory();
 			return true;
-		case 0x7810e:
+		case 0x781be:
+			startFlight();
+			return true;
+		case 0x78236:
 			if (_vm->testFlag(kFlagLanded))
-				_vm->_terminal.showPage(kPageQuadrants);
+				land();
+			else
+				startFlight();
 			return true;
-		case 0x78114:
-			ascend();
+		case 0x7824c:
+			land();
 			return true;
-		case 0x78fc6:
-			chooseQuadrant(0);
+		case 0x78296:
+			if (readPlace())
+				startStory();
+			else
+				arrive();
 			return true;
-		case 0x78fca:
-			chooseQuadrant(1);
+		case 0x782f2:	// Out of the liner
+			_vm->setVar(kVarMapY, 0);
+			_vm->setVar(kVarPlaceX, 66);
+			_vm->setVar(kVarPlaceY, 36);
+			startFlight();
+			callLater(4, kReadMessage);
 			return true;
-		case 0x78fce:
-			chooseQuadrant(2);
+		case kReadMessage:
+			_vm->_interface.heroSay(kMessage);
 			return true;
-		case 0x78fd2:
-			chooseQuadrant(3);
+
+		case 0x78370:	// The ship has passed
+			obj->set(kTime, obj->get(kTime) + 1);
+			if (obj->get(kTime) < kWatchTime)
+				return true;
+			obj->setLong(Object::kUpdate, 0);
+			_vm->_terminal.open(kPageMessage, true);
+			callLater(300, kNextStory);
 			return true;
-		case 0x7907a:	// The player has clicked on the large monitors
-			_vm->_interface.runAction(0);
-			_vm->setVarByte(kVarOnWaypoints, 0);
+		case kNextStory:
+			_vm->_terminal.close();
+			_vm->changeScene(55, 0);
 			return true;
 		default:
 			return false;
 		}
 	}
+};
+
+const CarFlight::Layout Scene45::kLayout = {
+	45, 0x78342, 0x78356, 0x78b1c, 0x78b2a, 0x78a82, 0x7900a, { 0x78f56, 0x78f5a, 0x78f5e, 0x78f62 },
+	0x79102, 0x79498, 46756, 74, 75
 };
 
 /** The Baron gets his order. Boris sees it in a vision */
@@ -6179,7 +6333,8 @@ public:
 	enum Place {
 		kWindow,	// They pass the windows
 		kPortals,	// The openings of the launch bay
-		kOutside	// The liner itself is seen
+		kOutside,	// The liner itself is seen
+		kFleet		// They fall behind the flagship
 	};
 
 private:
@@ -6188,15 +6343,15 @@ private:
 	const Place _place;
 	int _x[kMaxCount], _y[kMaxCount], _z[kMaxCount];
 
-	int count() const { return _place == kOutside ? (int)kMaxCount : 50; }
+	int count() const { return _place >= kOutside ? (int)kMaxCount : 50; }
 
 public:
 	LinerStars(UniverseEngine *vm, Place place = kWindow) : _vm(vm), _place(place) {
 		for (int i = 0; i < count(); ++i) {
 			_x[i] = (_vm->getRandomNumber(0xffff) + 64) & 511;
-			if (place != kWindow)
+			if (place == kPortals || place == kOutside)
 				_x[i] = -_x[i];
-			_y[i] = _vm->getRandomNumber(place == kOutside ? 255 : 63);
+			_y[i] = _vm->getRandomNumber(place >= kOutside ? 255 : 63);
 			if (!_y[i])
 				_y[i] = 16;
 			if (_vm->getRandomNumber(1))
@@ -6205,20 +6360,21 @@ public:
 		}
 	}
 
+	/** The stars go away if the step is negative */
 	void draw(int step) {
 		static const struct {
 			int x, y, top, bottom;
-		} kViews[] = { { 80, 80, 0, 120 }, { 288, 140, 60, 180 }, { 336, 100, 0, kScreenHeight } };
+		} kViews[] = { { 80, 80, 0, 120 }, { 288, 140, 60, 180 }, { 336, 100, 0, kScreenHeight }, { -160, 100, 0, 188 } };
 		const int originX = kViews[_place].x, originY = kViews[_place].y;
 		const int top = kViews[_place].top, bottom = kViews[_place].bottom;
 		for (int i = 0; i < count(); ++i) {
 			const int distance = _z[i] + 32;
 			const int x = originX + _x[i] * 64 / distance, y = originY + _y[i] * 64 / distance;
 			_z[i] -= step;
-			if (_z[i] < 0) {
+			if (_z[i] < 0 || _z[i] > 255) {
 				_z[i] &= 255;
 				if (!_z[i])
-					_z[i] = 255;
+					_z[i] = step > 0 ? 255 : 1;
 			}
 			// The original also draws into the margin on the right of the screen
 			if (x < 0 || x >= kScreenWidth || y < top || y >= bottom)
@@ -6390,7 +6546,7 @@ private:
 	/** Only the floor behind the open doors can be seen */
 	void maskDoors() {
 		enum { kTop = 16, kBottom = 112 };
-		_vm->_objects.addFarShapes();
+		_vm->_objects.addShapes(_vm->_background._farMask);
 		byte *mask = _vm->_background._farMask;
 		for (int i = kTop * kScreenWidth; i < kBottom * kScreenWidth; ++i)
 			mask[i] ^= 1;
@@ -7132,6 +7288,902 @@ public:
 	}
 };
 
+/** A vision of Neiamises and his fleet, while Boris flees from the liner */
+class Scene52 : public SceneLogic {
+private:
+	enum {
+		kStarSpeed = -1,
+		kDescription = 0x8000, kNeiamises = 0x8001,
+		// Later calls
+		kTellStory = 0x780cc, kLeave = 0x780f6
+	};
+	LinerStars _stars;
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+public:
+	Scene52(UniverseEngine *vm) : SceneLogic(vm), _stars(vm, LinerStars::kFleet) {}
+
+	void drawBehindObjects() override { _stars.draw(kStarSpeed); }
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		switch (address) {
+		case 0x78094:	// Entrance
+			_vm->setVarByte(kVarHeroLocked, 0xff);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->setVarByte(kVarCursorHidden, 0xff);
+			callLater(50, kTellStory);
+			return true;
+		case kTellStory:
+			_vm->_interface.showText(kDescription);
+			_vm->_interface.showText(kNeiamises);
+			callLater(100, kLeave);
+			return true;
+		case kLeave:
+			_vm->changeScene(45, 5);
+			return true;
+		case 0x78270:	// The suns stay behind, one pixel every second frame
+			if (!obj)
+				return false;
+			obj->set(Object::kPathXRepeat, (obj->get(Object::kPathXRepeat) + 1) & 1);
+			if (!obj->get(Object::kPathXRepeat))
+				obj->set(Object::kX, obj->get(Object::kX) - 1);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The burnt planet with the crawler of the Mekalien. A second picture shows the place where the car stands */
+class Scene46 : public SceneLogic {
+private:
+	enum {
+		kFlagBarTaken = 132, kFlagCoverOpen = 133, kFlagPowered = 134, kFlagReturned = 138,
+		kFlagAtCrawler = 139, kFlagBeamUsed = 146,
+		kBar = 0xeab4,
+		kFrameJunk = 135, kFrameCar = 137,
+		kHalfWidth = 320, kHeroShift = 164,
+
+		// Positions after the block of the scene
+		kCrawlerPicture = 2444, kCrawlerAnimations = 33478,
+		kCarPalette = 38718, kCarPicture = 41246, kCarAnimations = 75612,
+
+		// Memory of the scene
+		kTerminalSpot = 0x78a5c,
+
+		// Later calls
+		kSpeakAtCar = 0x78266, kSpeakAfterReturn = 0x7829c, kLeave = 0x78568
+	};
+
+	bool isAtCrawler() { return _vm->testFlag(kFlagAtCrawler); }
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVarLong(kVarDelayedCall, routine);
+		_vm->setVar(kVarDelay, frames);
+	}
+
+	void spawnList(uint32 list) {
+		_vm->setVarLong(kVarObjectList, list);
+		_vm->_objects.spawnSceneObjects();
+		_vm->setVarLong(kVarObjectList, 0);
+		_vm->_objects.addObstacles();
+	}
+
+	// The two halves
+
+	void loadPalette() {
+		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(isAtCrawler() ? _vm->_scene.headerLong(0) : (uint32)kCarPalette),
+			_vm->screenFormat());
+	}
+
+	void loadHalf() {
+		loadPalette();
+		_vm->_background.loadPicture(_vm->_scene, isAtCrawler() ? kCrawlerPicture : kCarPicture);
+		if (!_vm->_animations.replace(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(isAtCrawler() ? kCrawlerAnimations : kCarAnimations))))
+			warning("The crawler has no background animations");
+	}
+
+	void setAreas() {
+		const bool atCrawler = isAtCrawler();
+		_vm->setVarLong(kVarHotspots, atCrawler ? 0x789ee : 0x78af8);
+		_vm->setVarLong(kVarBehindAreas, atCrawler ? 0x78888 : 0x78892);
+		_vm->setVarLong(kVarScreens, atCrawler ? 0x789da : 0x789ea);
+		_vm->setVarLong(kVarExitZones, atCrawler ? 0x789ce : 0x789de);
+	}
+
+	void changeHalf() {
+		const int sign = isAtCrawler() ? 1 : -1;
+		_vm->setFlag(isAtCrawler() ? -kFlagAtCrawler : (int)kFlagAtCrawler);
+		loadHalf();
+		_vm->_objects.scroll(sign * kHalfWidth, 0);
+		_vm->setVar(kVarHeroX, _vm->getVar(kVarHeroX) - sign * kHeroShift);
+		_vm->_walker.stop();
+		setAreas();
+		_vm->_objects.addObstacles();
+	}
+
+	// The terminal below the crawler
+
+	void openCover() {
+		_vm->writeWord(kTerminalSpot + 8, 0x8009);
+		_vm->writeWord(kTerminalSpot + 10, 0x800a);
+		_vm->writeByte(kTerminalSpot + 18, 0x44);
+		_vm->writeWord(kTerminalSpot + 14, 22);	// The gem
+		_vm->writeWord(kTerminalSpot + 16, 3);
+		_vm->setFlag(kFlagCoverOpen);
+	}
+
+	void connectPower() {
+		_vm->writeWord(kTerminalSpot + 8, 0x800b);
+		_vm->writeWord(kTerminalSpot + 10, 0x800c);
+		_vm->writeWord(kTerminalSpot + 14, 5);
+		_vm->writeWord(kTerminalSpot + 16, 4);
+		_vm->setFlag(kFlagPowered);
+	}
+
+	/** Only junk is left */
+	void removeBar() {
+		Object *junk = _vm->_objects.findByFrame(kFrameJunk);
+		if (!junk)
+			return;
+		junk->setByte(23, 0);
+		junk->set(Object::kFlags, junk->get(Object::kFlags) + 1);
+		_vm->writeWord(junk->getLong(12) + 8, 0x8017);
+	}
+
+	/** What the player has changed before */
+	void prepare() {
+		if (_vm->testFlag(kFlagCoverOpen)) {
+			openCover();
+			if (_vm->testFlag(kFlagPowered))
+				connectPower();
+		}
+		if (_vm->testFlag(kFlagBeamUsed))
+			_vm->writeWord(kTerminalSpot + 18, 0);
+		setAreas();
+		if (_vm->testFlag(kFlagBarTaken))
+			removeBar();
+	}
+
+	/** It takes Boris away when he steps into it */
+	void updateBeam(Object &beam) {
+		enum { kBeamX = 150, kBeamY = 184, kNear = 8 };
+		const int dx = ABS(_vm->getVar(kVarHeroFeetX) - kBeamX), dy = ABS(_vm->getVar(kVarHeroFeetY) - kBeamY);
+		if (MAX(dx, dy) + MIN(dx, dy) / 2 > kNear)
+			return;
+		_vm->_objects.hero().setLong(Object::kUpdate, 0);
+		_vm->setVarLong(kVarHeroEffect, ObjectManager::kEffectFlash);
+		_vm->setVarLong(kVarHeroEffectStep, 0);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		callLater(100, kLeave);
+		beam.setLong(Object::kUpdate, 0);
+		beam.setLong(Object::kScript, 0x78848);
+		beam.setLong(Object::kScriptTimer, 0);
+	}
+
+public:
+	Scene46(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	void restore() override { loadPalette(); }
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		// Entrances
+		case 0x7818a:
+			_vm->setFlag(-kFlagAtCrawler);
+			loadHalf();
+			spawnList(0x788c4);
+			prepare();
+			callLater(4, kSpeakAtCar);
+			return true;
+		case 0x780ea:
+			_vm->setFlag(kFlagAtCrawler);
+			spawnList(0x788da);
+			prepare();
+			if (!_vm->testFlag(kFlagReturned)) {
+				callLater(100, kSpeakAfterReturn);
+				_vm->setVarByte(kVarInputBlocked, 0xff);
+			}
+			return true;
+
+		// Exits
+		case 0x782c2:
+		case 0x78346:
+			changeHalf();
+			return true;
+
+		case kSpeakAtCar:
+			_vm->queueSpeech(135, 0x78588);
+			return true;
+		case 0x78278:
+			_vm->queueSpeech(136, 0x7858c);
+			return true;
+		case 0x7828a:
+			_vm->queueSpeech(137, 0x78590);
+			return true;
+		case kSpeakAfterReturn:
+			_vm->queueSpeech(kFlagReturned, 0x78594);
+			return true;
+
+		// The car
+		case 0x78582:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+		case 0x78420: {
+			Object *car = _vm->_objects.findByFrame(kFrameCar);
+			if (car) {
+				car->setLong(Object::kScript, 0x786cc);
+				car->setLong(Object::kScriptTimer, 0);
+			}
+			return true;
+		}
+		case 0x7843a:
+			_vm->changeScene(45, 3);
+			return true;
+
+		case 0x7844a:
+			_vm->_interface.addItem(kBar, _vm->readLong(kBar - 4));
+			_vm->setFlag(kFlagBarTaken);
+			removeBar();
+			return true;
+		case 0x7848c:
+			openCover();
+			return true;
+		case 0x784bc:
+			connectPower();
+			return true;
+
+		// The beam
+		case 0x784e6:
+			_vm->_terminal.close();
+			_vm->restoreHeroUpdate();
+			_vm->_objects.spawn(0x78624, 136, 106);
+			return true;
+		case 0x78514:
+			updateBeam(*obj);
+			return true;
+		case kLeave:
+			_vm->setFlag(kFlagBeamUsed);
+			_vm->changeScene(47, 0);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The planet with the orange sky. A shrine there takes Boris to another place */
+class Scene48 : public SceneLogic {
+private:
+	enum {
+		kFrameCar = 174, kCarDepth = 118,
+		kKey = 0xeb34,		// It fits into the shrine
+		kShrineScreen = 2,
+
+		// Memory of the scene
+		kCarX = 0x780aa, kCarY = 0x780ac,
+
+		kLeave = 0x78206
+	};
+
+	/** Boris comes back out of the shrine */
+	void returnFromShrine() {
+		// The list has positions for this screen only
+		_vm->setVarLong(kVarObjectList, 0x78794);
+		_vm->_objects.spawnSceneObjects();
+		_vm->_objects.addObstacles();
+		_vm->setVarLong(kVarObjectList, 0x78756);
+		_vm->setVarLong(kVarHotspots, 0x788a6);
+		_vm->setVar(kVarScreen, kShrineScreen);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->_objects.spawn(0x7847e, 150, 120);
+	}
+
+	void flyAway() {
+		Object *car = _vm->_objects.findByFrame(kFrameCar);
+		if (car) {
+			car->set(Object::kY, car->get(Object::kY) + 1);
+			car->setLong(Object::kScript, 0x78688);
+			car->setLong(Object::kScriptTimer, 0);
+		}
+		_vm->setVar(kVarDelay, 100);
+		_vm->setVarLong(kVarDelayedCall, kLeave);
+	}
+
+public:
+	Scene48(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		case 0x780ec:
+			_vm->setVarLong(kVarObjectList, 0x786ee);
+			_vm->_objects.spawnSceneObjects();
+			_vm->_objects.addObstacles();
+			return true;
+		case 0x78106:
+			returnFromShrine();
+			return true;
+
+		// The shrine
+		case 0x78156:
+			_vm->playMusic(52);
+			return true;
+		case 0x78162:
+			obj->set(Object::kDepth, 100);
+			return true;
+		case 0x7816e:
+			obj->set(Object::kDepth, 88);
+			return true;
+		case 0x7817a:
+			_vm->_music.stop();
+			_vm->_interface.dropItem(kKey);
+			_vm->changeScene(49, 0);
+			return true;
+
+		// The car and its shadow
+		case 0x781a0:
+			obj->set(Object::kX, (int16)_vm->readWord(kCarX) - 18);
+			obj->set(Object::kY, (int16)_vm->readWord(kCarY) + 19);
+			return true;
+		case 0x781c2:
+			_vm->writeWord(kCarX, obj->get(Object::kX));
+			_vm->writeWord(kCarY, obj->get(Object::kY));
+			obj->set(Object::kDepth, kCarDepth);
+			return true;
+		case 0x78216:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+		case 0x781da:
+			flyAway();
+			return true;
+		case kLeave:
+			_vm->changeScene(45, 3);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** Addresses and numbers for the spirits, which hunt Boris in two scenes */
+struct SpiritLayout {
+	uint32 right, left, rock;	// Definitions of objects
+	uint32 flyFromLeft, attackLeft, attackRight;	// Scripts
+	int leftFrame, rightFrame;	// A spirit can attack while one of these is shown
+	int speechFlag;
+	uint32 speech;
+	int deathText;
+	uint32 deathObject;
+};
+
+static const SpiritLayout kSpirits49 = {
+	0x78512, 0x78534, 0x78574, 0x78730, 0x78708, 0x78740, 159, 165, 141, 0x784ac, 0x8013, 0x78592
+};
+static const SpiritLayout kSpirits50 = {
+	0x786c8, 0x786ea, 0x786aa, 0x78986, 0x7895e, 0x78996, 158, 164, 144, 0x785ee, 0x801b, 0x7872a
+};
+
+/** After Boris has got the gem, the ground shakes, rocks fall down and spirits attack him */
+class HauntedScene : public SceneLogic {
+private:
+	enum {
+		kVarHits = 1732, kMaxHits = 10,
+		kLastSpirit = 6,
+
+		// Fields of the spirits, and of the object that sends them
+		kSpiritWait = Object::kPathXRepeat, kTargetX = Object::kPathYRepeat, kTargetY = Object::kPathYRepeat + 2,
+		kSpiritCount = Object::kPathYRepeat
+	};
+
+	const SpiritLayout &_spirits;
+
+	/** Returns whether the position has changed */
+	static bool approach(Object &obj, int field, int target) {
+		const int pos = obj.get(field), difference = (target & ~7) - (pos & ~7);
+		if (difference)
+			obj.set(field, pos + (difference < 0 ? -1 : 1));
+		return difference != 0;
+	}
+
+protected:
+	enum { kFlagHasGem = 142, kMusic = 54 };
+
+	HauntedScene(UniverseEngine *vm, const SpiritLayout &spirits) : SceneLogic(vm), _spirits(spirits) {}
+
+	void hitHero() {
+		const int hits = _vm->getVar(kVarHits) + 1;
+		_vm->setVar(kVarHits, hits);
+		if (hits > kMaxHits) {
+			_vm->setVar(kVarHits, 0);
+			_vm->setVar(kVarScrollX, 0);
+			_vm->gameOver(_spirits.deathText, _spirits.deathObject, 57, 88);
+		} else if (!_vm->getVarByte(kVarInputBlocked)) {
+			_vm->queueSpeech(_spirits.speechFlag, _spirits.speech);
+		}
+	}
+
+	/** Spirits fly to a place near Boris and dive at him from there */
+	void moveSpirit(Object &spirit) {
+		spirit.setLong(Object::kSpeedX, 0);
+		if (spirit.get(kSpiritWait)) {
+			spirit.set(kSpiritWait, spirit.get(kSpiritWait) - 1);
+			return;
+		}
+
+		const Object &hero = _vm->_objects.hero();
+		const bool fromLeft = spirit.getLong(Object::kScript) == _spirits.flyFromLeft;
+		int x = 24 + spirit.get(kTargetX);
+		if (fromLeft)
+			x = -(x + 16);
+		const bool movedX = approach(spirit, Object::kX, hero.get(Object::kX) + x);
+		const bool movedY = approach(spirit, Object::kY, hero.get(Object::kY) - 40 + spirit.get(kTargetY));
+		const int frame = spirit.get(Object::kFrame);
+		if (movedX || movedY || (frame != _spirits.leftFrame && frame != _spirits.rightFrame) || _vm->getRandomNumber(3))
+			return;
+
+		spirit.setLong(Object::kUpdate, 0);
+		spirit.set(Object::kSpeedX, fromLeft ? 2 : -2);
+		spirit.set(Object::kSpeedY, 2);
+		spirit.setLong(Object::kScript, fromLeft ? _spirits.attackRight : _spirits.attackLeft);
+		spirit.setLong(Object::kScriptTimer, 0);
+		spirit.set(kSpiritWait, 64 + _vm->getRandomNumber(31));
+	}
+
+	void shake() {
+		_vm->setVar(kVarScrollX, _vm->getRandomNumber(7));
+	}
+
+	Object *throwRock(int lastShape) {
+		Object *rock = _vm->_objects.spawn(_spirits.rock, _vm->getRandomNumber(255), -32);
+		if (rock) {
+			rock->set(Object::kFrame, rock->get(Object::kFrame) + _vm->getRandomNumber(lastShape));
+			rock->set(Object::kSpeedY, 8 + _vm->getRandomNumber(15));
+		}
+		return rock;
+	}
+
+	void dropRock(Object &rock) {
+		if (rock.get(Object::kY) >= kScreenHeight)
+			rock.set(Object::kFrame, -1);
+	}
+
+	void sendSpirit() {
+		const bool right = _vm->getRandomNumber(1);
+		Object *spirit = _vm->_objects.spawn(right ? _spirits.right : _spirits.left, right ? kScreenWidth : 0, 0);
+		if (spirit) {
+			spirit->set(kTargetX, _vm->getRandomNumber(15));
+			spirit->set(kTargetY, _vm->getRandomNumber(15));
+		}
+	}
+
+	/** More and more spirits come, up to five */
+	void waitForSpirit(Object &obj) {
+		obj.set(kSpiritWait, obj.get(kSpiritWait) - 1);
+		if (obj.get(kSpiritWait) >= 0 || obj.get(kSpiritCount) >= kLastSpirit)
+			return;
+		obj.set(kSpiritCount, obj.get(kSpiritCount) + 1);
+		if (obj.get(kSpiritCount) == kLastSpirit)
+			return;
+		obj.set(kSpiritWait, 16 + _vm->getRandomNumber(127));
+		sendSpirit();
+	}
+
+	/** The same for the temple, up to six */
+	void waitRandomly(Object &obj) {
+		if (_vm->getRandomNumber(31) || obj.get(kSpiritCount) == kLastSpirit)
+			return;
+		obj.set(kSpiritCount, obj.get(kSpiritCount) + 1);
+		sendSpirit();
+	}
+};
+
+/** The abandoned city behind the portal. Its bridge falls down when Boris returns with the gem, and spirits hunt him */
+class Scene49 : public HauntedScene {
+private:
+	enum {
+		kFrameBridge = 144,
+
+		// Memory of the scene
+		kBridgeGoneHotspots = 0x788ac,
+
+		// Later calls
+		kBridgeSpeech = 0x781ec, kArrivalSpeech = 0x7822e, kEnterGate = 0x782ba
+	};
+
+	void callLater(uint32 routine, int frames) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	/** The portal opens and Boris comes out of it */
+	void arrive() {
+		Object &hero = _vm->_objects.hero();
+		_vm->_objects.spawn(0x784d2, 126, 34);
+		hero.set(Object::kFlags, (hero.get(Object::kFlags) & 0xff) | Object::kHidden);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarByte(kVarOnWaypoints, 0xff);
+	}
+
+	void stepOut() {
+		Object &hero = _vm->_objects.hero();
+		_vm->_interface.showText(0x8000);
+		hero.set(Object::kFlags, (hero.get(Object::kFlags) & 0xff) | Object::kIsHero);
+		_vm->setVarByte(kVarInputBlocked, 0);
+		_vm->setVarByte(kVarOnWaypoints, 0);
+		callLater(kArrivalSpeech, 12);
+	}
+
+	/** Boris comes back over the bridge */
+	void returnToCity(bool bridgeFalls) {
+		if (!_vm->testFlag(kFlagHasGem))
+			return;
+
+		_vm->setVar(kVarMusicOverride, kMusic);
+		Object *bridge = _vm->_objects.findByFrame(kFrameBridge);
+		if (bridge) {
+			// Its place is an obstacle from now on
+			bridge->setByte(Object::kFlags + 3, 0x40);
+			_vm->_objects.addShapes(_vm->_background._walkMask);
+			if (bridgeFalls) {
+				bridge->setLong(Object::kScript, 0x785d4);
+				bridge->setLong(Object::kScriptTimer, 0);
+			} else {
+				bridge->set(Object::kFrame, -1);
+			}
+		}
+		_vm->setVarLong(kVarHotspots, kBridgeGoneHotspots);
+		_vm->_objects.spawn(0x784f0, 124, 25);
+		_vm->_objects.spawn(0x78556, 0, 0);
+		if (bridgeFalls)
+			callLater(kBridgeSpeech, 50);
+	}
+
+	/** Boris leaves as soon as he is close to the portal */
+	void checkGate(Object &gate) {
+		const Common::Point pos(gate.get(Object::kX) + 12, gate.get(Object::kY) + 36);
+		const Common::Point feet(_vm->getVar(kVarHeroFeetX), _vm->getVar(kVarHeroFeetY));
+		if (Walker::distance(pos, feet) > 8)
+			return;
+		gate.setLong(Object::kUpdate, 0);
+		callLater(kEnterGate, 0);
+	}
+
+public:
+	Scene49(UniverseEngine *vm) : HauntedScene(vm, kSpirits49) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		case 0x780ee:
+			arrive();
+			return true;
+		case 0x78114:
+			returnToCity(true);
+			return true;
+		case 0x7818e:
+			returnToCity(false);
+			return true;
+		case kBridgeSpeech:
+			_vm->_interface.heroSay(0x8012);
+			return true;
+		case 0x781fc:
+			stepOut();
+			return true;
+		case kArrivalSpeech:
+			_vm->_interface.heroSay(0x8011);
+			return true;
+		case 0x7823e:
+			hitHero();
+			return true;
+		case 0x78282:
+			checkGate(*obj);
+			return true;
+		case kEnterGate:
+			_vm->_interface.runAction(1);
+			return true;
+		case 0x782c6:
+			_vm->changeScene(48, 1);
+			return true;
+		case 0x782d6:
+			_vm->changeScene(50, 0);
+			return true;
+		case 0x782e4:
+			moveSpirit(*obj);
+			return true;
+		case 0x783ca:
+			shake();
+			if (!_vm->getRandomNumber(7))
+				throwRock(3);
+			else
+				waitForSpirit(*obj);
+			return true;
+		case 0x7849a:
+			dropRock(*obj);
+			return true;
+		case 0x784a6:
+			_vm->setVarByte(kVarSavedBlocked, 0xff);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The ruined temple with the gem. Six stones around it glow, and each goes out for a while when Boris steps on it */
+class Scene50 : public HauntedScene {
+private:
+	enum {
+		kFlagStoneSpeech = 143,
+		kStones = 6, kFrameGem = 141, kFrameThrownRock = 145,
+		kGemTakeBits = 0x41,	// It can be taken and used
+
+		// Fields of the stones and the gem
+		kNumber = Object::kPathXRepeat, kTimeLeft = Object::kPathYRepeat, kGemWait = Object::kPathXRepeat, kItem = 12,
+
+		// Items, in the executable
+		kGem = 0xeaf4, kGemScene = 0xeaea,
+
+		// Memory of the scene
+		kSolved = 0x78092, kAnimation = 0x78094, kGemObject = 0x78098,
+		kStoneTable = 0x785f2, kStoneSpeech = 0x785ea,
+
+		kUpdateStone = 0x781ac, kUpdateGem = 0x783c2, kTouchGem = 0x78424
+	};
+
+	void enter() {
+		const bool haunted = _vm->testFlag(kFlagHasGem);
+		if (haunted)
+			_vm->setVar(kVarMusicOverride, kMusic);
+		_vm->setVarLong(kVarObjectList, haunted ? 0x78a10 : 0x789c8);
+		_vm->_objects.spawnSceneObjects();
+		_vm->_objects.addObstacles();
+		_vm->setVarLong(kVarObjectList, 0);
+		// The lightning begins later
+		if (!haunted && _vm->validAddress(BackgroundAnimations::kBase, 4)) {
+			_vm->writeLong(kAnimation, _vm->readLong(BackgroundAnimations::kBase));
+			_vm->writeLong(BackgroundAnimations::kBase, 0);
+		}
+	}
+
+	void prepareStone(Object &stone, int num) {
+		stone.set(kNumber, num);
+		stone.set(Object::kFrame, stone.get(Object::kFrame) + num);
+		// Every other one flickers in the frames between
+		if (num & 1)
+			stone.set(Object::kFlags, stone.get(Object::kFlags) ^ Object::kHidden);
+	}
+
+	void updateStone(Object &stone) {
+		if (_vm->readByte(kSolved))
+			return;
+		const uint32 entry = kStoneTable + stone.get(kNumber) * 8;
+		const Common::Point pos((int16)_vm->readWord(entry), (int16)_vm->readWord(entry + 2));
+		const Common::Point feet(_vm->getVar(kVarHeroFeetX), _vm->getVar(kVarHeroFeetY));
+		if (Walker::distance(pos, feet) <= (int16)_vm->readWord(entry + 4)) {
+			stone.set(kTimeLeft, _vm->readWord(entry + 6));
+			stone.set(Object::kFlags, stone.get(Object::kFlags) | Object::kHidden);
+			_vm->queueSpeech(kFlagStoneSpeech, kStoneSpeech);
+		}
+		if (stone.get(kTimeLeft))
+			stone.set(kTimeLeft, stone.get(kTimeLeft) - 1);
+		else
+			stone.set(Object::kFlags, stone.get(Object::kFlags) ^ Object::kHidden);
+	}
+
+	bool allStonesOut() const {
+		for (int i = 1; i < ObjectManager::kObjectCount; ++i) {
+			const Object &obj = *_vm->_objects.get(i);
+			if (obj.active() && obj.getLong(Object::kUpdate) == kUpdateStone && !obj.hasFlag(Object::kHidden))
+				return false;
+		}
+		return true;
+	}
+
+	/** Boris throws a rock at the gem only if nothing protects it */
+	void startThrow(Object &hero) {
+		if (!allStonesOut()) {
+			_vm->_interface.closePanel();
+			hero.setLong(Object::kUpdate, kWalkRoutine);
+			_vm->setVarByte(kVarActionActive, 0);
+			_vm->setVarByte(kVarOnWaypoints, 0);
+			_vm->setVarByte(kVarInputBlocked, 0);
+			_vm->setVarLong(kVarThrownItem, 0);
+			_vm->_interface.heroSay(0x8015);
+			return;
+		}
+		for (int i = 1; i < ObjectManager::kObjectCount; ++i) {
+			Object &obj = *_vm->_objects.get(i);
+			if (obj.active() && obj.getLong(Object::kUpdate) == kUpdateStone)
+				obj.set(Object::kFrame, -1);
+		}
+		_vm->writeByte(kSolved, 0xff);
+	}
+
+	/** The rock hits the gem, which falls down */
+	void hitGem() {
+		_vm->playMusic(kMusic);
+		if (_vm->validAddress(BackgroundAnimations::kBase, 4))
+			_vm->writeLong(BackgroundAnimations::kBase, _vm->readLong(kAnimation));
+
+		Object *gem = _vm->_objects.get(_vm->readLong(kGemObject));
+		if (gem) {
+			gem->setLong(Object::kScript, 0);
+			gem->set(Object::kFrame, kFrameGem);
+			gem->setLong(Object::kPathY, 0x788aa);
+			gem->setByte(Object::kFlags + 2, kGemTakeBits);
+			gem->setLong(Object::kUpdate, 0);
+			gem->setLong(kItem, kGem);
+		}
+		if (_vm->getVarLong(kVarThrownItem)) {
+			_vm->setVarLong(kVarThrownItem, 0);
+			_vm->_interface.removeUsedItem();
+		}
+		_vm->writeWord(kGemScene, _vm->getVar(kVarSceneIndex));
+
+		Object *rock = _vm->_objects.findByFrame(kFrameThrownRock);
+		if (rock)
+			rock->setLong(Object::kUpdate, 0x782ea);
+		_vm->setFlag(kFlagHasGem);
+	}
+
+	/** While the stones glow, nobody can touch it */
+	void updateGem(Object &gem) {
+		if (_vm->readByte(kSolved))
+			return;
+		if (allStonesOut())
+			gem.set(Object::kFrame, kFrameGem);
+		if (gem.get(kGemWait)) {
+			gem.set(kGemWait, gem.get(kGemWait) - 1);
+			return;
+		}
+		const Common::Point pos(gem.get(Object::kX) + 8, gem.get(Object::kY) + 4);
+		if (Walker::distance(pos, Common::Point(_vm->getVar(kVarHeroFeetX), _vm->getVar(kVarHeroFeetY))) > 18)
+			return;
+		gem.setLong(Object::kUpdate, 0);
+		_vm->setVar(kVarDelay, 0);
+		_vm->setVarLong(kVarDelayedCall, kTouchGem);
+	}
+
+	/** Boris has been thrown back by the gem */
+	void resetGem() {
+		Object *gem = _vm->_objects.get(_vm->readLong(kGemObject));
+		if (gem) {
+			gem->setLong(Object::kUpdate, kUpdateGem);
+			gem->set(kGemWait, 1);
+		}
+		_vm->_walker.stop();
+	}
+
+	void haunt(Object &obj) {
+		enum { kSmallRocks = 4 };
+		shake();
+		if (_vm->getRandomNumber(7)) {
+			waitRandomly(obj);
+			return;
+		}
+		Object *rock = throwRock(7);
+		if (rock && rock->get(Object::kFrame) >= (int16)_vm->readWord(0x786aa + 6) + kSmallRocks) {
+			rock->set(Object::kSpeedY, rock->get(Object::kSpeedY) >> 1);
+			rock->set(Object::kFlags, (rock->get(Object::kFlags) & 0xff) | Object::kBehindFar);
+			rock->set(Object::kX, rock->get(Object::kX) & 63);
+		}
+	}
+
+	void readPlaque() {
+		_vm->_objects.spawn(0x7870c, 80, 0);
+		_vm->_interface.heroSay(0x8003);
+		_vm->_interface.heroSay(0x8016);
+	}
+
+	/** The plaque stays on the screen until the player clicks */
+	void showPlaque(Object &plaque) {
+		plaque.set(kNumber, plaque.get(kNumber) + 1);
+		if (plaque.get(kNumber) < 2)
+			return;
+		plaque.set(Object::kFrame, -1);
+		_vm->waitForClick();
+	}
+
+public:
+	Scene50(UniverseEngine *vm) : HauntedScene(vm, kSpirits50) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		case 0x780de:
+			enter();
+			return true;
+
+		// The stones
+		case 0x7813e:
+			return true;	// The original needs to know the first one
+		case 0x78148:
+			prepareStone(*obj, 1);
+			return true;
+		case 0x7815c:
+			prepareStone(*obj, 2);
+			return true;
+		case 0x7816a:
+			prepareStone(*obj, 3);
+			return true;
+		case 0x7817e:
+			prepareStone(*obj, 4);
+			return true;
+		case 0x7818c:
+			prepareStone(*obj, 5);
+			return true;
+		case kUpdateStone:
+			updateStone(*obj);
+			return true;
+
+		// The gem
+		case 0x781a0:
+			for (int i = 0; i < ObjectManager::kObjectCount; ++i) {
+				if (_vm->_objects.get(i) == obj)
+					_vm->writeLong(kGemObject, i);
+			}
+			return true;
+		case kUpdateGem:
+			updateGem(*obj);
+			return true;
+		case kTouchGem:
+			_vm->_interface.runAction(1);
+			return true;
+		case 0x78430:
+			resetGem();
+			return true;
+		case 0x7820e:
+			startThrow(*obj);
+			return true;
+		case 0x78268:
+			hitGem();
+			return true;
+
+		// The spirits
+		case 0x782ea:
+			haunt(*obj);
+			return true;
+		case 0x7844a:
+			dropRock(*obj);
+			return true;
+		case 0x78456:
+			moveSpirit(*obj);
+			return true;
+		case 0x785a6:
+			hitHero();
+			return true;
+
+		case 0x7853c:
+			readPlaque();
+			return true;
+		case 0x7856c:
+			showPlaque(*obj);
+			return true;
+		case 0x78596:
+			_vm->changeScene(49, 1);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
 SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 	switch (sceneNum) {
 	case 1:
@@ -7194,6 +8246,18 @@ SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 		return new Scene43(vm);
 	case 44:
 		return new Scene44(vm);
+	case 45:
+		return new Scene45(vm);
+	case 46:
+		return new Scene46(vm);
+	case 48:
+		return new Scene48(vm);
+	case 49:
+		return new Scene49(vm);
+	case 50:
+		return new Scene50(vm);
+	case 52:
+		return new Scene52(vm);
 	default:
 		return new SceneLogic(vm);
 	}

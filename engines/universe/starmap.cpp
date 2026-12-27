@@ -32,14 +32,19 @@ enum {
 	kTextLayCourse = 68, kTextOn = 50	// General texts
 };
 
-const SceneMap::Layout StarMap::kLayout = {
-	256, 219, 143, 125, 29112, 38006, 0x791ae, 0x791de, 20, 0x7955c, 0x79564, 0x7956c,
-	0x784f4, 0x786ac, 0x7897a, 0x7892c, 0x8000 + 16, 0x800b, 115, kVarMapX, kVarMapY
+const SceneMap::Layout StarMap::kLayouts[2] = {
+	{
+		256, 219, 143, 125, 29112, 38006, 0x791ae, 0x791de, 20, 0x7955c, 0x79564, 0x7956c,
+		0x784f4, 0x786ac, 0x7897a, 0x7892c, 0x8000 + 16, 0x800b, 115, kVarMapX, kVarMapY, 0x78a4e
+	}, {
+		256, 219, 143, 125, 31766, 40660, 0x7910a, 0x7913a, 20, 0x794b8, 0x794c0, 0x794c8,
+		0x7851c, 0x786d4, 0x7899e, 0x78954, 0x8000 + 16, 0x800b, 113, kVarMapX, kVarMapY, 0x78a82
+	}
 };
 
 const SceneMap::Layout WheelMap::kLayout = {
 	208, 168, 88, 74, 63022, 0, 0x7a60c, 0x7a63c, 12, 0x7a7ca, 0x7a7d2, 0x7a7da,
-	0x79058, 0x791a4, 0x78d88, 0x78d3e, 0x8000 + 73, 0x8000 + 72, 170, kVarWheelMapX, kVarWheelMapY
+	0x79058, 0x791a4, 0x78d88, 0x78d3e, 0x8000 + 73, 0x8000 + 72, 170, kVarWheelMapX, kVarWheelMapY, 0
 };
 
 SceneMap::SceneMap(UniverseEngine *vm, const Layout &layout) : _vm(vm), _layout(layout) {
@@ -208,7 +213,7 @@ int StarMap::travel(uint32 place) {
 	_vm->_interface.closePanel();
 	_vm->setVar(kVarPlaceX, x);
 	_vm->setVar(kVarPlaceY, y);
-	_vm->callRoutine(0x78a4e, &_vm->_objects.hero(), place);
+	_vm->callRoutine(_layout.routineTravel, &_vm->_objects.hero(), place);
 	return 0;
 }
 

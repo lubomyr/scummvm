@@ -64,7 +64,7 @@ void Terminal::open(uint32 list, bool hasOptions) {
 	_options.clear();
 	_areas = 0;
 	_frame = -1;
-	_page = list ? _vm->_text.sceneLong(list) : 0;
+	_page = list ? longAt(list) : 0;
 	_pos = 0;
 	_x = _y = 0;
 	_color = 24;
@@ -77,7 +77,7 @@ void Terminal::open(uint32 list, bool hasOptions) {
 }
 
 void Terminal::showPage(uint32 list) {
-	_page = _vm->_text.sceneLong(list);
+	_page = longAt(list);
 	_pos = 0;
 	_frame = -1;
 }
@@ -87,6 +87,20 @@ void Terminal::close() {
 	_vm->setVarLong(kVarMode, 0);
 	_vm->setVarByte(kVarPanelOpen, 0);
 	_vm->restoreHeroUpdate();
+}
+
+byte Terminal::byteAt(uint32 pos) const {
+	if (pos & 0x80000000)
+		return _vm->readByte(_vm->_scene.headerLong(0x50) + pos);
+	const ByteArray &data = _vm->_text.sceneData();
+	return pos < data.size() ? data[pos] : 0;
+}
+
+uint32 Terminal::longAt(uint32 pos) const {
+	uint32 value = 0;
+	for (int i = 0; i < 4; ++i)
+		value = (value << 8) | byteAt(pos + i);
+	return value;
 }
 
 /** Move the text up by one line, or remove it */
@@ -195,13 +209,12 @@ void Terminal::control(byte code, const byte *args, uint32 argsPos) {
 void Terminal::printCharacters() {
 	enum { kMaxArguments = 16 };
 	const Bitmap bitmap(_pixels, kWidth, kHeight);
-	const ByteArray &data = _vm->_text.sceneData();
-
 	for (int i = 0; i <= _speed; ++i) {
-		const uint32 pos = _vm->_text.sceneLong(_page) + _pos;
-		if (pos >= data.size() || !data[pos])
+		const uint32 pos = longAt(_page) + _pos;
+		const byte value = byteAt(pos);
+		if (!value)
 			return;
-		const byte c = data[pos] == 0xe1 ? 127 : data[pos];
+		const byte c = value == 0xe1 ? 127 : value;
 		// One list ends with an unknown character, where the original stops
 		if (c < ' ' && c != '\n')
 			return;
@@ -214,8 +227,10 @@ void Terminal::printCharacters() {
 		}
 		++_pos;
 		if (c >= 0xaa) {
-			if (pos + 1 + kMaxArguments <= data.size())
-				control(c, &data[pos + 1], pos + 1);
+			byte args[kMaxArguments];
+			for (int j = 0; j < kMaxArguments; ++j)
+				args[j] = byteAt(pos + 1 + j);
+			control(c, args, pos + 1);
 			return;
 		}
 		if (c == '\n') {
@@ -239,18 +254,16 @@ void Terminal::print() {
 		return;
 	printCharacters();
 
-	const ByteArray &data = _vm->_text.sceneData();
-	const uint32 pos = _vm->_text.sceneLong(_page) + _pos;
-	if (pos < data.size() && data[pos])
+	if (byteAt(longAt(_page) + _pos))
 		return;
 
 	// Go on with the next text. A negative number is followed by a jump
 	_pos = 0;
-	const uint32 next = _vm->_text.sceneLong(_page + 4);
+	const uint32 next = longAt(_page + 4);
 	if (!next)
 		_page = 0;
 	else if (next & 0x80000000)
-		_page = _vm->_text.sceneLong(_page + 6);
+		_page = longAt(_page + 6);
 	else
 		_page += 4;
 }

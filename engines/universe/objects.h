@@ -78,7 +78,6 @@ private:
 	Frame _heroFrame;	// Current frame of the hero, scaled for its depth
 	int _heroHeight;
 
-	void updateHero();
 	void updateHeroDepth();
 	void updateHeroEffect();
 	void scaleHero(int level);
@@ -115,8 +114,10 @@ public:
 	/** Remove what belongs to the last screen */
 	void clearScreen();
 	void addObstacles();
-	/** Some objects hide what is far away */
-	void addFarShapes();
+	/** Put the hero where the variables say. His feet are used to look for exits */
+	void updateHero();
+	/** Some objects hide what is far away or are obstacles, depending on the mask */
+	void addShapes(byte *mask);
 	/** What the hero does while the other objects are updated */
 	uint32 heroUpdate() const { return _heroUpdate; }
 	/** Whether some part of the object is on the screen */

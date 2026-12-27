@@ -45,6 +45,7 @@ protected:
 		int firstText, courseText;
 		int markerFrame;
 		int varX, varY;
+		uint32 routineTravel;	// Called with the place. Not used by all maps
 	};
 
 	enum { kPlanes = 5, kViewLeft = 40, kViewTop = 24, kViewWidth = 112, kViewHeight = 94 };
@@ -79,14 +80,15 @@ public:
 /** The stars around the car */
 class StarMap : public SceneMap {
 private:
-	static const Layout kLayout;
+	static const Layout kLayouts[2];
 
 protected:
 	Common::Point position() const override;
 	int travel(uint32 place) override;
 
 public:
-	StarMap(UniverseEngine *vm) : SceneMap(vm, kLayout) {}
+	/** Both cars have the same stars, but not the same places to go to */
+	StarMap(UniverseEngine *vm, bool isSecondCar) : SceneMap(vm, kLayouts[isSecondCar ? 1 : 0]) {}
 };
 
 /** The Wheelworld with its landing bays */

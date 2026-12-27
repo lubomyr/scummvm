@@ -454,7 +454,9 @@ void Walker::followRoute() {
 		// The route may only have led around an obstacle
 		const bool again = !_finalRoute && distance(hero, _target) > 2;
 		if (!again) {
-			stopRoute();
+			// Do not give up in a corner if there is a way
+			if (_exactRoute || _vm->getVarByte(kVarWalkStraight) || isBlocked(_target) || distance(hero, _target) <= 8 || !findExactRoute())
+				stopRoute();
 			return;
 		}
 		_vm->setVarByte(kVarOnWaypoints, 0);
@@ -561,7 +563,8 @@ void Walker::step(Object &hero, int direction) {
 	}
 	if (x != oldX) {
 		++moves;
-		if (x < -(12 << 16) || x >= (300 << 16)) {
+		// Only the edge ahead of him counts. Some scenes begin with the hero outside of the picture
+		if (dirX < 0 ? x < -(12 << 16) : x >= (300 << 16)) {
 			x = (x < 0 ? -12 : 300) * 0x10000 + (x & 0xffff);
 			--moves;
 		}

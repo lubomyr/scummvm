@@ -60,6 +60,9 @@ private:
 	int _frame;		// Sprite on the screen, or -1
 	Common::Point _framePos;
 
+	/** Read from the texts of the scene. Negative positions are in the memory of the scene, which is before them */
+	byte byteAt(uint32 pos) const;
+	uint32 longAt(uint32 pos) const;
 	void scroll(bool clear);
 	void newLine();
 	void print();

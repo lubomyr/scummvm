@@ -136,13 +136,13 @@ void ObjectManager::spawnSceneObjects() {
 }
 
 /** Create the items that are on the current screen, unless the player has taken them */
-void ObjectManager::addFarShapes() {
-	const uint32 kIsFarShape = 0x400000;
+void ObjectManager::addShapes(byte *mask) {
+	const uint32 kHasShape = 0x400000;
 	for (int i = 1; i < kObjectCount; ++i) {
 		const Object &obj = _objects[i];
 		const Frame *frame = obj.active() ? frameOf(obj) : nullptr;
-		if (frame && !obj.hasFlag(Object::kHidden) && (obj.getLong(22) & kIsFarShape))
-			_vm->_background.addFarShape(*frame, obj.get(Object::kX), obj.get(Object::kY) + frame->yOffset);
+		if (frame && !obj.hasFlag(Object::kHidden) && (obj.getLong(22) & kHasShape))
+			_vm->_background.addShape(mask, *frame, obj.get(Object::kX), obj.get(Object::kY) + frame->yOffset);
 	}
 }
 

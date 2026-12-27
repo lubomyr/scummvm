@@ -375,6 +375,9 @@ bool UniverseEngine::loadScene(int num) {
 	const uint32 entranceRoutine = readLong(_scene.headerLong(0x5a) + getVar(kVarEntrance) * 12 + 8);
 	if (_objects.hero().active() && entranceRoutine)
 		callRoutine(entranceRoutine, &_objects.hero());
+	// His feet are still where they were in the last scene
+	if (!getVarByte(kVarHeroCarried))
+		_objects.updateHero();
 
 	_interface.setCursor(1);
 
