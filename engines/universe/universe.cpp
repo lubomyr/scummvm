@@ -295,7 +295,8 @@ bool UniverseEngine::loadSceneFiles(int num) {
 
 	if (!_palette.load(_scene.file(), _scene.filePos(_scene.headerLong(0)), _screen.format))
 		warning("Scene %d has no valid palette", num);
-	if (!_background.load(_scene, _scene.headerLong(0x14)))
+	const bool hasPicture = _scene.headerLong(0x0c) || _scene.headerLong(0x14);
+	if (!_background.load(_scene, _scene.headerLong(0x14)) && hasPicture)
 		warning("Scene %d has no valid background", num);
 	if (_scene.headerLong(0x36))
 		mirrorBackground(_scene.headerLong(0x36));
@@ -325,6 +326,8 @@ bool UniverseEngine::loadScene(int num) {
 	setVar(kVarMusicOverride, 0);
 	setVarByte(kVarOnlyWatch, 0);
 	setVarByte(kVarHeroLocked, 0);
+	setVarByte(kVarHeroCarried, 0);
+	setVarByte(kVarWalkStraight, 0);
 	setVarByte(kVarCursorHidden, 0);
 	setVarLong(kVarHeroEffect, 0);
 	setVar(kVarScreen, _scene.headerWord(0x20));
@@ -744,6 +747,14 @@ void UniverseEngine::drawFrame() {
 	present();
 }
 
+Common::Point UniverseEngine::mouseMovement(const Common::Point &center) {
+	const Common::Point movement = _mouse - center;
+	if (movement.x || movement.y)
+		g_system->warpMouse(center.x, center.y);
+	_mouse = center;
+	return movement;
+}
+
 bool UniverseEngine::leftButtonDown() const {
 	return g_system->getEventManager()->getButtonState() & Common::EventManager::LBUTTON;
 }
@@ -884,6 +895,8 @@ Common::Error UniverseEngine::run() {
 		}
 
 		limiter.delayBeforeSwap();
+		if (_logic->isSlow())
+			g_system->delayMillis(20);
 		drawFrame();
 		limiter.startFrame();
 	}

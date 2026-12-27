@@ -277,6 +277,14 @@ void ObjectManager::updateHero() {
 		_heroHeight = _heroFrame.height;
 	updateHeroEffect();
 
+	if (_vm->getVarByte(kVarHeroCarried)) {
+		const int bottom = _vm->projectY(obj.get(Object::kY) + _heroHeight, obj.get(Object::kDepth));
+		obj.set(Object::kY, bottom - _heroHeight);
+		_vm->setVar(kVarHeroScreenX, obj.get(Object::kX) + 16);
+		_vm->setVar(kVarHeroScreenY, bottom - 2);
+		return;
+	}
+
 	obj.set(Object::kX, _vm->getVar(kVarHeroX));
 	obj.set(Object::kDepth, depth);
 

@@ -45,6 +45,9 @@ public:
 	/** The hero has nothing to do, so the game can be saved */
 	virtual bool isIdle(uint32 heroUpdate) const;
 
+	/** The original shows fewer frames per second */
+	virtual bool isSlow() const { return false; }
+
 	/** Returns false if the routine is not rewritten yet */
 	virtual bool call(uint32 address, Object *obj, uint32 argument) { return false; }
 

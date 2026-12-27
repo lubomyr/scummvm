@@ -357,6 +357,11 @@ void Walker::findRoute() {
 	}
 	_ignoreMask = false;
 
+	if (_vm->getVarByte(kVarWalkStraight)) {
+		setRoute(trace(hero, _target, true), true, true);
+		return;
+	}
+
 	if (distance(trace(_target, hero, true), hero) <= 2) {
 		setRoute(_target, false, _finalRoute);
 		return;

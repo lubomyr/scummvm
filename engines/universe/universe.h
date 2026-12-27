@@ -45,9 +45,11 @@ enum Variable {
 	kVarOnWaypoints = 26,
 	kVarHeroOrder = 27,		// Draws the hero first if positive and last if negative
 	kVarInputBlocked = 34,
+	kVarHeroCarried = 43,		// Something else moves the hero
 	kVarPanelTalk = 45,
 	kVarActionActive = 51,
 	kVarSavedBlocked = 52,
+	kVarWalkStraight = 58,	// The hero stops at obstacles instead of walking around them
 	kVarPanelMode = 64,		// Closing the panel ends the current mode
 	kVarHeroFeetX = 80,
 	kVarHeroFeetY = 82,
@@ -239,6 +241,8 @@ public:
 	const Common::Point &mouse() const { return _mouse; }
 	bool clicked() const { return _leftClick; }
 	bool leftButtonDown() const;
+	/** How far the mouse has moved from this place, where it is put back */
+	Common::Point mouseMovement(const Common::Point &center);
 	bool keyDown(Key key) const { return _keys[key]; }
 	bool rightClicked() const { return _rightClick; }
 	/** Whether another scene follows after this frame */
