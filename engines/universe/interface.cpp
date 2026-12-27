@@ -906,7 +906,7 @@ void Interface::run(uint32 address) {
 			scrollItems();
 			break;
 		}
-		if (_vm->mouse().y >= kPanelTop ? (address == kModeThrow || !targetItem()) : !findTarget(_vm->mouse()))
+		if (_vm->mouse().y >= kIconsTop ? (address == kModeThrow || !targetItem()) : !findTarget(_vm->mouse()))
 			break;
 		finishSentence();
 		if (address == kModeInsert && fits(kCanInsert)) {
@@ -965,7 +965,7 @@ void Interface::run(uint32 address) {
 		}
 		break;
 	case kModeOperate: {
-		if (!clicked || _vm->mouse().y >= kPanelTop || !findTarget(_vm->mouse()))
+		if (!clicked || _vm->mouse().y >= kIconsTop || !findTarget(_vm->mouse()))
 			break;
 		if (!_target.can(kCanOperate) && _target.operate < 0) {
 			fail(kTextCannotUse);
@@ -1021,7 +1021,7 @@ void Interface::run(uint32 address) {
 		}
 		break;
 	case kModeTalk:
-		if (!clicked || _vm->mouse().y >= kPanelTop || !findTarget(_vm->mouse()))
+		if (!clicked || _vm->mouse().y >= kIconsTop || !findTarget(_vm->mouse()))
 			break;
 		if (_target.can(kCanTalk)) {
 			startTalking();
@@ -1031,7 +1031,7 @@ void Interface::run(uint32 address) {
 		refuse(kTextNoReply);
 		break;
 	case kModeAttack:
-		if (!clicked || _vm->mouse().y >= kPanelTop || !findTarget(_vm->mouse()))
+		if (!clicked || _vm->mouse().y >= kIconsTop || !findTarget(_vm->mouse()))
 			break;
 		_itemFar = !_target.can(kCanAttack);
 		_sentence = _vm->_text.capitals(kTextAttack) + _vm->_text.capitals(_target.name) + _vm->_text.capitals(kTextWith);

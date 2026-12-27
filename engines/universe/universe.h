@@ -159,7 +159,7 @@ private:
 
 	Object *objectAt(int var, int &field);
 	void placeHero();
-	void spawnItems();
+	void spawnItems(bool isShown = false);
 	void updateKeys();
 	void changeScreen(int direction);
 	bool plainExit(uint32 address);

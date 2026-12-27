@@ -6173,6 +6173,965 @@ public:
 	}
 };
 
+/** Stars that come from one side, as they are seen from the liner */
+class LinerStars {
+public:
+	enum Place {
+		kWindow,	// They pass the windows
+		kPortals,	// The openings of the launch bay
+		kOutside	// The liner itself is seen
+	};
+
+private:
+	enum { kMaxCount = 100, kColor = 24 };
+	UniverseEngine *_vm;
+	const Place _place;
+	int _x[kMaxCount], _y[kMaxCount], _z[kMaxCount];
+
+	int count() const { return _place == kOutside ? (int)kMaxCount : 50; }
+
+public:
+	LinerStars(UniverseEngine *vm, Place place = kWindow) : _vm(vm), _place(place) {
+		for (int i = 0; i < count(); ++i) {
+			_x[i] = (_vm->getRandomNumber(0xffff) + 64) & 511;
+			if (place != kWindow)
+				_x[i] = -_x[i];
+			_y[i] = _vm->getRandomNumber(place == kOutside ? 255 : 63);
+			if (!_y[i])
+				_y[i] = 16;
+			if (_vm->getRandomNumber(1))
+				_y[i] = -_y[i];
+			_z[i] = _vm->getRandomNumber(255);
+		}
+	}
+
+	void draw(int step) {
+		static const struct {
+			int x, y, top, bottom;
+		} kViews[] = { { 80, 80, 0, 120 }, { 288, 140, 60, 180 }, { 336, 100, 0, kScreenHeight } };
+		const int originX = kViews[_place].x, originY = kViews[_place].y;
+		const int top = kViews[_place].top, bottom = kViews[_place].bottom;
+		for (int i = 0; i < count(); ++i) {
+			const int distance = _z[i] + 32;
+			const int x = originX + _x[i] * 64 / distance, y = originY + _y[i] * 64 / distance;
+			_z[i] -= step;
+			if (_z[i] < 0) {
+				_z[i] &= 255;
+				if (!_z[i])
+					_z[i] = 255;
+			}
+			// The original also draws into the margin on the right of the screen
+			if (x < 0 || x >= kScreenWidth || y < top || y >= bottom)
+				continue;
+			const int pos = y * kScreenWidth + x;
+			if (!_vm->_background._farMask[pos])
+				_vm->_canvas[pos] |= kColor;
+		}
+	}
+};
+
+/** The lounge of the liner. A lift leads to the other decks */
+class Scene40 : public SceneLogic {
+private:
+	enum {
+		kDoorFrame = 112, kStarSpeed = 3,
+		kVarFloor = 1722, kThisFloor = 4, kFloorCount = 6,
+
+		// Memory of the scene
+		kChosenFloor = 0x780a0,
+		kFloors = 0x78342,	// Entrance and scene for each floor
+
+		// Later calls
+		kUsePanel = 0x78290, kEnterLift = 0x782ec
+	};
+	LinerStars _stars;
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	Object *startDoor(uint32 script) {
+		Object *door = _vm->_objects.findByFrame(kDoorFrame);
+		if (door) {
+			door->setLong(Object::kScript, script);
+			door->setLong(Object::kScriptTimer, 0);
+		}
+		return door;
+	}
+
+public:
+	Scene40(UniverseEngine *vm) : SceneLogic(vm), _stars(vm) {}
+
+	void drawBehindObjects() override { _stars.draw(kStarSpeed); }
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		case 0x780a8: {	// The door closes behind Boris
+			Object *door = startDoor(0x78504);
+			if (door)
+				door->set(Object::kFrame, kDoorFrame + 3);
+			_vm->setVar(kVarFloor, kThisFloor);
+			return true;
+		}
+		case 0x780e6:
+			_vm->setVar(kVarFloor, kThisFloor);
+			return true;
+		case 0x7833a:
+			obj->set(Object::kDepth, 200);
+			return true;
+
+		// The lift
+		case 0x7827e:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			callLater(0, kUsePanel);
+			return true;
+		case kUsePanel:
+			_vm->_interface.runAction(1);
+			return true;
+		case 0x780a2:	// A floor was chosen
+			if (argument >= kFloorCount)
+				return true;
+			_vm->writeWord(kChosenFloor, argument);
+			_vm->_terminal.close();
+			if ((int)argument != _vm->getVar(kVarFloor))
+				callLater(0, kEnterLift);
+			return true;
+		case kEnterLift:
+			_vm->_interface.runAction(2);
+			return true;
+		case 0x782f8:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			startDoor(0x784e4);
+			return true;
+		case 0x78316: {
+			const int floor = _vm->readWord(kChosenFloor);
+			if (floor >= kFloorCount)
+				return true;
+			_vm->setVar(kVarFloor, floor);
+			_vm->changeScene((int16)_vm->readWord(kFloors + floor * 4 + 2), (int16)_vm->readWord(kFloors + floor * 4));
+			return true;
+		}
+		default:
+			return false;
+		}
+	}
+};
+
+/**
+ * The decks of the liner with the cabins. Each of the four decks is a ring of 12 screens,
+ * and some of these are turned around as in a mirror.
+ */
+class Scene41 : public SceneLogic {
+private:
+	enum {
+		kFlagHealerBetrayed = 124,	// The two passengers believe Boris ...
+		kFlagPassengersGone = 125,	// ... and have left
+		kFlagExplosion = 126, kFlagKnowsCabin = 127, kFlagCabinLeft = 129,
+
+		kScreensOnDeck = 12, kExitSize = 20, kFloorCount = 6, kAlarmMusic = 46,
+		kDeckWidth = 960, kDeckMargin = 50,
+		kLeftCabinDoor = 125, kRightCabinDoor = 126, kLeftLiftDoor = 127, kRightLiftDoor = 128,
+		kAssassinFrame = 129, kGunFrame = 145, kCardFrame = 140,
+		kGun = 0xea84, kCard = 0xeb04,	// Records of items
+		kMirrored = 240,		// Position in the list of screens
+
+		// Variables that only the scenes on the liner use
+		kVarFloor = 1722, kVarLastFloor = 1728, kVarLastScreen = 1730, kVarLastMap = 2198, kVarLastObjects = 2202,
+		kVarLastScreens = 2206, kVarLastHotspots = 2210, kVarLastX = 2214,
+
+		// Memory of the scene
+		kWholePicture = 0x780e6, kChosenFloor = 0x780f0,
+		kFloors = 0x78a80, kCabins = 0x78a98,
+		kSpeeds = 0x78a70, kCabinActions = 0x79cf0, kDoorSigns = 0x79d50,
+		kLeftConsoleX = 0x79ad6, kRightConsoleX = 0x79b00,
+
+		// Later calls
+		kAssassinSpeaks = 0x78420, kUsePanel = 0x78600, kUseLeftPanel = 0x7861a, kEnterLift = 0x7865e,
+		kNobody = 0x7878e, kEnterOwnCabin = 0x787c8, kEnterCabin = 0x78838,
+		kNoAnswer = 0x788a6, kNoVisit = 0x788b2, kVisit = 0x788be,
+
+		// Updates of objects
+		kSlideDoor = 0x785d8, kFly = 0x78a1e, kShake = 0x789d0
+	};
+
+	int floor() const { return _vm->getVar(kVarFloor); }
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	void startScript(int frame, uint32 script) {
+		Object *obj = _vm->_objects.findByFrame(frame);
+		if (!obj)
+			return;
+		obj->setLong(Object::kScript, script);
+		obj->setLong(Object::kScriptTimer, 0);
+	}
+
+	void remove(int frame) {
+		Object *obj = _vm->_objects.findByFrame(frame);
+		if (obj)
+			obj->reset();
+	}
+
+	// The screens
+
+	void showDeck(int deck, int screen, uint32 map, uint32 objects, uint32 screens, uint32 hotspots) {
+		_vm->setVar(kVarFloor, deck);
+		_vm->setVarLong(kVarScreens, screens);
+		_vm->showScreen(screen, map, objects, hotspots);
+	}
+
+	/** Only the floor behind the open doors can be seen */
+	void maskDoors() {
+		enum { kTop = 16, kBottom = 112 };
+		_vm->_objects.addFarShapes();
+		byte *mask = _vm->_background._farMask;
+		for (int i = kTop * kScreenWidth; i < kBottom * kScreenWidth; ++i)
+			mask[i] ^= 1;
+	}
+
+	void prepareScreen() {
+		if (_vm->readByte(_vm->getVarLong(kVarScreens) + kMirrored + _vm->getVar(kVarScreen)))
+			_vm->mirrorBackground(kWholePicture);
+
+		// Boris comes out of a side corridor
+		const int x = _vm->getVar(kVarHeroX);
+		if (x <= -16 || x >= 380) {
+			_vm->setVar(kVarHeroX, x < 0 ? 100 : 184);
+			_vm->setVar(kVarHeroDepth, 24);
+			_vm->setVar(112, 16);
+			_vm->setVar(kVarForcedDirection, 16);
+			_vm->setVar(kVarDirection, 16);
+		}
+		maskDoors();
+		removeItems();
+	}
+
+	/** The things of the assassin are only on her deck */
+	void removeItems() {
+		if (floor() == 1)
+			return;
+		if ((int16)_vm->readWord(kCard + 6) >= 0)
+			remove(kCardFrame);
+		if ((int16)_vm->readWord(kGun + 6) >= 0)
+			remove(kGunFrame);
+	}
+
+	void chooseMusic() {
+		removeItems();
+		if (_vm->testFlag(kFlagExplosion))
+			_vm->setVar(kVarMusicOverride, kAlarmMusic);
+	}
+
+	void rememberPlace() {
+		const int screen = _vm->getVar(kVarScreen);
+		_vm->setVar(kVarLastFloor, floor());
+		_vm->setVar(kVarLastScreen, screen);
+		_vm->setVarLong(kVarLastMap, _vm->readLong(_vm->getVarLong(kVarScreens) + screen * kExitSize));
+		_vm->setVarLong(kVarLastObjects, _vm->getVarLong(kVarObjectList));
+		_vm->setVarLong(kVarLastScreens, _vm->getVarLong(kVarScreens));
+		_vm->setVarLong(kVarLastHotspots, _vm->getVarLong(kVarHotspots));
+		_vm->setVar(kVarLastX, _vm->getVar(kVarHeroX));
+	}
+
+	void enterCabin(int entrance) {
+		rememberPlace();
+		_vm->changeScene(42, entrance);
+	}
+
+	// Doors
+
+	void closeDoor(int frame, int dx) {
+		Object *door = _vm->_objects.findByFrame(frame);
+		if (!door)
+			return;
+		door->set(Object::kX, door->get(Object::kX) - dx * 16);
+		door->set(Object::kSpeedX, dx);
+		door->set(Object::kPathXRepeat, 0);
+		door->setLong(Object::kUpdate, kSlideDoor);
+	}
+
+	void leaveLift() {
+		closeDoor(kLeftLiftDoor, 2);
+		closeDoor(kRightLiftDoor, -2);
+		spawnRobot(0x78c22, 100);
+		spawnRobot(0x78c44, 30);
+		chooseMusic();
+	}
+
+	void openCabin() {
+		startScript(kLeftCabinDoor, 0x78f92);
+		startScript(kRightCabinDoor, 0x78f92);
+	}
+
+	void spawnRobot(uint32 definition, int y) {
+		if (!_vm->getRandomNumber(3))
+			return;
+		const int x = 200 + _vm->getRandomNumber(127) + _vm->getRandomNumber(3) * kDeckWidth;
+		Object *robot = _vm->_objects.spawn(definition, x, y);
+		if (!robot)
+			return;
+		const int speed = (int16)_vm->readWord(kSpeeds + _vm->getRandomNumber(7) * 2);
+		robot->set(Object::kSpeedX, speed);
+		if (speed)
+			robot->setLong(Object::kUpdate, kFly);
+	}
+
+	/** The numbers beside a door. The console beside it is reached from the place before them */
+	void spawnSigns(const Object &door, uint32 console, int side) {
+		const uint32 kDefSign = 0x78b66;
+		const int x = door.get(Object::kX), y = door.get(Object::kY) + 4;
+		_vm->writeWord(console, x % kScreenWidth + 24);
+		const int sign = _vm->readByte(kDoorSigns + floor() * kScreensOnDeck + _vm->getVar(kVarScreen)) + side;
+		for (int i = 0; i < 2; ++i) {
+			Object *obj = _vm->_objects.spawn(kDefSign, x - 32 + i * 92, y);
+			if (obj)
+				obj->set(Object::kFrame, obj->get(Object::kFrame) + sign);
+		}
+	}
+
+	void chooseFloor(int num) {
+		if (num < 0 || num >= kFloorCount)
+			return;
+		_vm->writeWord(kChosenFloor, num);
+		_vm->_terminal.close();
+		if (num != floor())
+			callLater(0, kEnterLift);
+	}
+
+	void goToFloor(uint32 table) {
+		const int num = _vm->readWord(kChosenFloor);
+		if (num >= kFloorCount)
+			return;
+		_vm->setVar(kVarFloor, num);
+		_vm->changeScene((int16)_vm->readWord(table + num * 4 + 2), (int16)_vm->readWord(table + num * 4));
+	}
+
+	// The assassin
+
+	void startFight() {
+		Object *door = _vm->_objects.findByFrame(kRightCabinDoor);
+		if (door) {
+			door->set(Object::kPathYRepeat, 64);
+			door->setLong(Object::kUpdate, kShake);
+		}
+		Object *assassin = _vm->_objects.findByFrame(kAssassinFrame);
+		if (assassin) {
+			assassin->setLong(Object::kPathX, 0x78ce4);
+			assassin->setLong(Object::kPathY, 0x78d3a);
+			assassin->setLong(Object::kPathXRepeat, 0);
+			assassin->setLong(Object::kPathYRepeat, 0);
+			assassin->setLong(Object::kScript, 0x78cb6);
+			assassin->setLong(Object::kScriptTimer, 0);
+		}
+		_vm->writeWord(kGun + 6, _vm->getVar(kVarSceneIndex));
+		_vm->writeWord(kCard + 6, _vm->getVar(kVarSceneIndex));
+	}
+
+	void afterExplosion() {
+		_vm->setFlag(kFlagExplosion);
+		showDeck(1, 8, 91598, 0x798fa, 0x79380, 0x79796);
+		prepareScreen();
+		// The place on the screen is still the one of the last scene, but the action depends on it
+		_vm->setVar(kVarHeroScreenX, _vm->getVar(kVarHeroX));
+		_vm->setVar(kVarHeroScreenY, _vm->getVar(kVarHeroY));
+		_vm->_interface.runAction(16);
+		chooseMusic();
+		Object &hero = _vm->_objects.hero();
+		hero.set(Object::kFlags, hero.get(Object::kFlags) & 0xff);
+		_vm->setVar(kVarHeroX, _vm->getVar(kVarHeroX) - 44);
+		_vm->setVar(kVarHeroY, _vm->getVar(kVarHeroY) + 30);
+		hero.set(Object::kFrame, 118);
+	}
+
+public:
+	Scene41(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		// Entrances from the lift
+		case 0x78190:
+			showDeck(3, 1, 92086, 0x7998c, 0x79188, 0x79600);
+			prepareScreen();
+			leaveLift();
+			return true;
+		case 0x781da:
+			showDeck(2, 1, 92086, 0x79910, 0x79284, 0x79600);
+			prepareScreen();
+			leaveLift();
+			return true;
+		case 0x78224:
+			showDeck(1, 1, 92086, 0x79930, 0x79380, 0x797da);
+			prepareScreen();
+			leaveLift();
+			return true;
+		case 0x78262:
+			showDeck(0, 1, 92086, 0x79930, 0x7947c, 0x797da);
+			prepareScreen();
+			leaveLift();
+			return true;
+
+		// Entrances from the cabins
+		case 0x782a2:	// The assassin waits
+			showDeck(1, 8, 91598, 0x798fa, 0x79380, 0x79796);
+			_vm->_objects.spawn(0x78c04, 100, 76);
+			prepareScreen();
+			closeDoor(kLeftCabinDoor, 2);
+			closeDoor(kRightCabinDoor, 2);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			callLater(25, kAssassinSpeaks);
+			_vm->setVar(kVarMusicOverride, kAlarmMusic);
+			return true;
+		case 0x78316:
+			afterExplosion();
+			return true;
+		case 0x7835e:
+			showDeck(_vm->getVar(kVarLastFloor), _vm->getVar(kVarLastScreen), _vm->getVarLong(kVarLastMap),
+				_vm->getVarLong(kVarLastObjects), _vm->getVarLong(kVarLastScreens), _vm->getVarLong(kVarLastHotspots));
+			_vm->setVar(kVarHeroX, _vm->getVar(kVarLastX));
+			prepareScreen();
+			leaveLift();
+			return true;
+		case 0x7846a:	// Another screen
+			prepareScreen();
+			return true;
+
+		// Objects that are spawned with a screen
+		case 0x786c2:
+			spawnSigns(*obj, kLeftConsoleX, 0);
+			return true;
+		case 0x7873a:
+			spawnSigns(*obj, kRightConsoleX, 1);
+			return true;
+		case 0x788f8:
+			obj->set(Object::kFrame, 155 - floor());
+			return true;
+		case 0x78926:
+			if (_vm->testFlag(kFlagHealerBetrayed)) {
+				obj->setLong(Object::kScript, 0x790e8);
+				obj->setLong(Object::kScriptTimer, 0);
+			}
+			// fall through
+		case 0x78944:
+			if (_vm->testFlag(kFlagCabinLeft) || _vm->testFlag(kFlagPassengersGone))
+				obj->reset();
+			return true;
+		case 0x789fe:
+			obj->set(Object::kDepth, obj->get(Object::kY) - 4);
+			if (!_vm->testFlag(kFlagExplosion))
+				obj->reset();
+			return true;
+
+		// Updates
+		case kSlideDoor:
+			obj->set(Object::kPathXRepeat, obj->get(Object::kPathXRepeat) + 1);
+			if (obj->get(Object::kPathXRepeat) >= 16) {
+				obj->set(Object::kSpeedX, 0);
+				obj->setLong(Object::kUpdate, 0);
+			}
+			return true;
+		case kFly: {
+			const int x = (_vm->getVar(kVarScreen) * kScreenWidth + obj->get(Object::kX)) % kDeckWidth;
+			if (x <= kDeckMargin || x >= kDeckWidth - 82)
+				obj->set(Object::kSpeedX, -obj->get(Object::kSpeedX));
+			return true;
+		}
+		case kShake:
+			_vm->setVar(kVarScrollX, _vm->getRandomNumber(7));
+			obj->set(Object::kPathYRepeat, obj->get(Object::kPathYRepeat) - 1);
+			if (!obj->get(Object::kPathYRepeat)) {
+				obj->setLong(Object::kUpdate, 0);
+				_vm->setVar(kVarScrollX, 0);
+			}
+			return true;
+
+		// The lift
+		case 0x785ee:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			callLater(0, kUsePanel);
+			return true;
+		case kUsePanel:
+			_vm->_interface.runAction(1);
+			return true;
+		case 0x7860c:
+			callLater(0, kUseLeftPanel);
+			return true;
+		case kUseLeftPanel:
+			_vm->_interface.runAction(4);
+			return true;
+		case 0x780f2:
+		case 0x78626:
+			chooseFloor(argument);
+			return true;
+		case kEnterLift:
+			_vm->_interface.runAction(2);
+			return true;
+		case 0x7890a:
+			if (_vm->testFlag(kFlagHealerBetrayed))
+				_vm->setFlag(kFlagPassengersGone);
+			return true;
+		case 0x7866a:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			startScript(kLeftLiftDoor, 0x78f3e);
+			startScript(kRightLiftDoor, 0x78f68);
+			return true;
+		case 0x786a0:
+			goToFloor(kFloors);
+			return true;
+		case 0x788d2:
+			rememberPlace();
+			goToFloor(kCabins);
+			return true;
+
+		// The cabins
+		case 0x78758: {
+			const int action = (int16)_vm->readWord(kCabinActions + (floor() * kScreensOnDeck + _vm->getVar(kVarScreen)) * 2);
+			if (action) {
+				_vm->_interface.runAction(action);
+				return true;
+			}
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			callLater(25, kNobody);
+			return true;
+		}
+		case kNobody:
+		case kNoAnswer:
+			_vm->_interface.runAction(7);
+			return true;
+		case 0x7879a:
+			_vm->setVarByte(kVarOnWaypoints, 0);
+			_vm->_interface.heroSay(0x8009);
+			return true;
+		case 0x787ae:	// Boris' own cabin
+			openCabin();
+			_vm->writeWord(kChosenFloor, 0);
+			callLater(75, kEnterOwnCabin);
+			return true;
+		case kEnterOwnCabin:
+			enterCabin(0);
+			return true;
+		case 0x7880c:
+			startScript(kRightCabinDoor, 0x78f92);
+			return true;
+		case 0x78826:
+			openCabin();
+			callLater(75, kEnterCabin);
+			return true;
+		case kEnterCabin:
+			enterCabin(1);
+			return true;
+		case 0x78852:	// The cabin of the healer
+			if (_vm->testFlag(kFlagCabinLeft) || !_vm->testFlag(kFlagKnowsCabin)) {
+				_vm->_objects.hero().setLong(Object::kUpdate, 0);
+				callLater(10, _vm->testFlag(kFlagCabinLeft) ? kNoVisit : kNoAnswer);
+			} else {
+				callLater(75, kVisit);
+			}
+			return true;
+		case kNoVisit:
+			_vm->_interface.runAction(17);
+			return true;
+		case kVisit:
+			enterCabin(4);
+			return true;
+
+		// The assassin
+		case kAssassinSpeaks:
+			_vm->_interface.heroSay(0x8029);
+			_vm->_objects.hero().setLong(Object::kUpdate, kWalkRoutine);
+			_vm->setVar(kVarDialog, 5);
+			_vm->_interface.talk(5);
+			return true;
+		case 0x78968:
+			startFight();
+			return true;
+		case 0x789f0:
+			_vm->changeScene(44, 0);
+			return true;
+		case 0x78a46:
+			_vm->queueSpeech(128, 0x78a6c);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The cabins of the liner: the one of Boris with a game and an intercom, the one of the healer, and others */
+class Scene42 : public SceneLogic {
+private:
+	enum {
+		kFlagHasChart = 129, kFlagWarned = 130, kFlagMirrored = 131,
+		kChart = 0xe834,
+		kHealerFrame = 130, kHealerStandingFrame = 133,
+		kVarNextDialog = 2312, kHealerMusic = 45,
+
+		// Memory of the scene
+		kWholePicture = 0x780da, kHotspots = 0x7959e, kGameVerbs = 0x79661, kIntercomVerbs = 0x79677,
+		kGameColors = 0x79134,
+		kEmptyCabin = 0x79472, kMirroredCabin = 0x7947e, kHealerCabin = 0x7948a,
+		// Positions after the block of the scene
+		kMirroredAnimations = 23276, kGameTitle = 40102,
+		// Later calls
+		kStartTalk = 0x78632
+	};
+
+	void spawnObjects(uint32 list) {
+		_vm->setVarLong(kVarObjectList, list);
+		_vm->_objects.spawnSceneObjects();
+	}
+
+	void setScript(int frame, uint32 script) {
+		Object *obj = _vm->_objects.findByFrame(frame);
+		if (!obj)
+			return;
+		obj->setLong(Object::kScript, script);
+		obj->setLong(Object::kScriptTimer, 0);
+	}
+
+	void loadMirroredAnimations() {
+		_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kMirroredAnimations)));
+	}
+
+	/** Cabins on the other side of a door are the same, but turned around */
+	void mirrorCabin() {
+		enum { kHotspotSize = 22 };
+		_vm->mirrorBackground(kWholePicture);
+		_vm->setVarLong(kVarBehindAreas, 0x79468);
+		loadMirroredAnimations();
+		spawnObjects(kMirroredCabin);
+		for (uint32 spot = kHotspots; (int16)_vm->readWord(spot) >= 0; spot += kHotspotSize)
+			_vm->writeWord(spot, kScreenWidth - _vm->readWord(spot) - _vm->readWord(spot + 4));
+		_vm->setVarLong(kVarScreens, 0x79698);
+		_vm->setVarLong(kVarExitZones, 0x7968c);
+		_vm->setFlag(kFlagMirrored);
+	}
+
+	void talkSoon(int dialog) {
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVar(kVarNextDialog, dialog);
+		_vm->setVar(kVarDelay, 0);
+		_vm->setVarLong(kVarDelayedCall, kStartTalk);
+	}
+
+	void enterHealerCabin() {
+		spawnObjects(kHealerCabin);
+		_vm->setVarLong(kVarScreens, 0x796a8);
+		_vm->setVarLong(kVarExitZones, 0x7969c);
+		// The place on the screen is still the one of the last scene, but the action depends on it
+		_vm->setVar(kVarHeroScreenX, _vm->getVar(kVarHeroX));
+		_vm->setVar(kVarHeroScreenY, _vm->getVar(kVarHeroY));
+		_vm->_interface.runAction(0);
+		_vm->setFlag(-kFlagMirrored);
+		_vm->setVar(kVarMusicOverride, kHealerMusic);
+	}
+
+	void startTalk() {
+		const int dialog = _vm->getVar(kVarNextDialog);
+		const Object *healer = _vm->_objects.findByFrame(kHealerStandingFrame);
+		_vm->_objects.hero().setLong(Object::kUpdate, kWalkRoutine);
+		if (!dialog && healer)
+			_vm->_interface.setSpeaker(Common::Point(healer->get(Object::kX) + 16, healer->get(Object::kY)), 32);
+		_vm->setVar(kVarDialog, dialog);
+		_vm->_interface.talk(dialog);
+	}
+
+	/** When Boris has met the healer, nobody answers there any more */
+	void updateIntercom() {
+		// The addresses of the two options do not start at the beginning of the texts
+		enum { kPointers = 62 * 4, kFirstPointer = 8, kTextBase = 0x7980a, kOptionSize = 14, kOptionCode = 0xf9 };
+		if (!_vm->testFlag(kFlagHasChart))
+			return;
+		const uint32 pointers = _vm->_text.sceneLong(kPointers) + kFirstPointer;
+		const uint32 src = _vm->_text.sceneLong(pointers) - kTextBase, dst = _vm->_text.sceneLong(pointers + 4) - kTextBase;
+		ByteArray &data = _vm->_text.sceneData();
+		if (src >= data.size() || dst >= data.size() || data[src] != kOptionCode || data[dst] != kOptionCode)
+			return;
+		const uint32 from = (src + 2) & ~1, to = (dst + 2) & ~1;
+		if (from + kOptionSize <= data.size() && to + kOptionSize <= data.size())
+			memmove(&data[to], &data[from], kOptionSize);
+	}
+
+	void playGame() {
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarByte(kVarCursorHidden, 0xff);
+		GhostMaze game(_vm);
+		game.run(kGameColors, kGameTitle);
+		if (!_vm->interrupted() && !_vm->isLeaving())
+			_vm->changeScene(42, 5);
+	}
+
+public:
+	Scene42(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	void restore() override {
+		if (_vm->testFlag(kFlagMirrored))
+			loadMirroredAnimations();
+	}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		// Entrances and exits
+		case 0x7840a:	// Boris' own cabin
+			spawnObjects(kEmptyCabin);
+			_vm->writeByte(kGameVerbs, 2);
+			_vm->writeByte(kIntercomVerbs, 2);
+			if (!_vm->testFlag(kFlagWarned)) {
+				_vm->_objects.spawn(0x791ec, 248, 134);
+				_vm->setFlag(kFlagWarned);
+			}
+			_vm->setFlag(-kFlagMirrored);
+			return true;
+		case 0x78466:
+		case 0x784d6:	// Not used by the game. The original has the monitor at the wrong place here
+			mirrorCabin();
+			return true;
+		case 0x784b8:
+			spawnObjects(kEmptyCabin);
+			_vm->setFlag(-kFlagMirrored);
+			return true;
+		case 0x78528:
+			enterHealerCabin();
+			return true;
+		case 0x786f0:
+			_vm->changeScene(41, 6);
+			return true;
+		case 0x78700:	// The assassin waits outside
+			_vm->changeScene(41, 4);
+			return true;
+
+		// Monitor
+		case 0x786e4:
+			obj->set(Object::kPathXRepeat, 512);
+			return true;
+		case 0x786ac:
+			obj->set(Object::kPathXRepeat, obj->get(Object::kPathXRepeat) - 1);
+			if (obj->get(Object::kPathXRepeat) >= 0)
+				return true;
+			obj->setLong(Object::kScript, _vm->readLong(0x79372 + _vm->getRandomNumber(3) * 4));
+			obj->setLong(Object::kScriptTimer, 0);
+			obj->set(Object::kPathXRepeat, 256 + _vm->getRandomNumber(1023));
+			return true;
+
+		// The healer
+		case 0x78710:
+			obj->set(Object::kDepth, obj->get(Object::kY) - 8);
+			return true;
+		case 0x78602:
+			setScript(kHealerFrame, 0x79442);
+			return true;
+		case 0x7861c:
+			talkSoon(0);
+			return true;
+		case kStartTalk:
+			startTalk();
+			return true;
+		case 0x7866e:
+			_vm->_interface.addItem(kChart, _vm->readLong(kChart - 4));
+			setScript(kHealerStandingFrame, 0x79450);
+			_vm->setFlag(kFlagHasChart);
+			return true;
+
+		// The intercom
+		case 0x78720:
+			updateIntercom();
+			return true;
+		case 0x78308:
+			_vm->_terminal.close();
+			talkSoon(9);
+			return true;
+		case 0x7832c:
+			_vm->_terminal.close();
+			talkSoon(11);
+			return true;
+		case 0x790ae:
+			_vm->queueSpeech(123, 0x790c0);
+			return true;
+
+		case 0x78762:
+			playGame();
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The launch bay of the liner. Boris can leave with a car that looks like his own */
+class Scene43 : public SceneLogic {
+private:
+	enum {
+		kDoorFrame = 129, kStarSpeed = 2, kAlarmMusic = 46,
+		kFlagExplosion = 126, kFlagHasChart = 129,
+		kCarCard = 0xeb14,
+		kVarFloor = 1722, kThisFloor = 5, kFloorCount = 6,
+
+		// Memory of the scene
+		kChosenFloor = 0x78094,
+		kFloors = 0x78388,	// Entrance and scene for each floor
+
+		// Later calls
+		kUsePanel = 0x7825c, kEnterLift = 0x782ba
+	};
+	LinerStars _stars;
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	/** Boris needs to know where to go, and the card of the car */
+	void boardCar() {
+		if (_vm->testFlag(kFlagHasChart) && _vm->_interface.hasItem(kCarCard)) {
+			_vm->_interface.dropItem(kCarCard);
+			return;
+		}
+		_vm->_interface.heroSay(_vm->testFlag(kFlagHasChart) ? 0x8022 : 0x8021);
+		_vm->restoreHeroUpdate();
+		_vm->setVarByte(kVarInputBlocked, 0);
+	}
+
+public:
+	Scene43(UniverseEngine *vm) : SceneLogic(vm), _stars(vm, LinerStars::kPortals) {}
+
+	void drawBehindObjects() override { _stars.draw(kStarSpeed); }
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		if (!obj)
+			return false;
+
+		switch (address) {
+		case 0x7809c:
+			_vm->setVar(kVarFloor, kThisFloor);
+			if (_vm->testFlag(kFlagExplosion))
+				_vm->setVar(kVarMusicOverride, kAlarmMusic);
+			return true;
+
+		// The lift
+		case 0x7824a:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			callLater(0, kUsePanel);
+			return true;
+		case kUsePanel:
+			_vm->_interface.runAction(1);
+			return true;
+		case 0x78096:	// A floor was chosen
+			if (argument >= kFloorCount)
+				return true;
+			_vm->writeWord(kChosenFloor, argument);
+			_vm->_terminal.close();
+			if ((int)argument != _vm->getVar(kVarFloor))
+				callLater(0, kEnterLift);
+			return true;
+		case kEnterLift:
+			_vm->_interface.runAction(2);
+			return true;
+		case 0x782c6: {
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			Object *door = _vm->_objects.findByFrame(kDoorFrame);
+			if (door) {
+				door->setLong(Object::kScript, 0x7851a);
+				door->setLong(Object::kScriptTimer, 0);
+			}
+			return true;
+		}
+		case 0x782e4: {
+			const int floor = _vm->readWord(kChosenFloor);
+			if (floor >= kFloorCount)
+				return true;
+			_vm->setVar(kVarFloor, floor);
+			_vm->changeScene((int16)_vm->readWord(kFloors + floor * 4 + 2), (int16)_vm->readWord(kFloors + floor * 4));
+			return true;
+		}
+
+		// The car
+		case 0x7831e:
+			boardCar();
+			return true;
+		case 0x78306:	// It flies away before the liner explodes
+			_vm->changeScene(44, 1);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The liner is seen from outside when the bombs of the rebels explode */
+class Scene44 : public SceneLogic {
+private:
+	enum {
+		kStarSpeed = 6, kExplosionFrames = 64,
+		// Positions after the block of the scene
+		kFirstExplosion = 16548, kLastExplosion = 30122,
+		// Later calls
+		kExplode = 0x78168, kEndOfExplosion = 0x781b6, kEndOfLiner = 0x78148
+	};
+	LinerStars _stars;
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	void start() {
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarByte(kVarCursorHidden, 0xff);
+	}
+
+	void loadAnimation(uint32 pos) {
+		_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(pos)));
+	}
+
+public:
+	Scene44(UniverseEngine *vm) : SceneLogic(vm), _stars(vm, LinerStars::kOutside) {}
+
+	void drawBehindObjects() override { _stars.draw(kStarSpeed); }
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		switch (address) {
+		case 0x780a0:
+			start();
+			callLater(10, kExplode);
+			return true;
+		case kExplode:
+			loadAnimation(kFirstExplosion);
+			// The address of the only animation is missing in the list
+			if (_vm->validAddress(BackgroundAnimations::kBase, 18))
+				_vm->writeLong(BackgroundAnimations::kBase, BackgroundAnimations::kBase + 18);
+			callLater(kExplosionFrames, kEndOfExplosion);
+			return true;
+		case kEndOfExplosion:
+			_vm->waitFrames(40);
+			_vm->changeScene(41, 5);
+			return true;
+		case 0x78106:
+			start();
+			loadAnimation(kLastExplosion);
+			callLater(103, kEndOfLiner);
+			return true;
+		case kEndOfLiner:
+			_vm->waitFrames(40);
+			_vm->changeScene(52, 0);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
 SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 	switch (sceneNum) {
 	case 1:
@@ -6225,6 +7184,16 @@ SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 		return new Scene25(vm);
 	case 37:
 		return new Scene37(vm);
+	case 40:
+		return new Scene40(vm);
+	case 41:
+		return new Scene41(vm);
+	case 42:
+		return new Scene42(vm);
+	case 43:
+		return new Scene43(vm);
+	case 44:
+		return new Scene44(vm);
 	default:
 		return new SceneLogic(vm);
 	}

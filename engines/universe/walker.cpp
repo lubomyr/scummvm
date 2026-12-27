@@ -707,8 +707,14 @@ void Walker::update(Object &hero) {
 		// He may stop a few pixels before the exit that the player has chosen
 		_exitClicked = false;
 		const Common::Point pos(CLIP(feet.x, _clickedExit.left, _clickedExit.right), CLIP(feet.y, _clickedExit.top, _clickedExit.bottom));
-		if (distance(pos, feet) <= kExitReach)
+		if (distance(pos, feet) <= kExitReach) {
+			// The place on the next screen depends on it. Too far from the edge he would come straight back
+			const int x = _vm->getVar(kVarHeroX);
+			_vm->setVar(kVarHeroX, x + pos.x - feet.x);
 			_vm->checkExits(pos);
+			if (_vm->getVar(kVarScreen) == screenNum && !_vm->isLeaving() && _vm->getVar(kVarHeroX) == x + pos.x - feet.x)
+				_vm->setVar(kVarHeroX, x);
+		}
 	}
 
 	if (_keepRunning)

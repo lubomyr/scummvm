@@ -115,6 +115,8 @@ public:
 	/** Remove what belongs to the last screen */
 	void clearScreen();
 	void addObstacles();
+	/** Some objects hide what is far away */
+	void addFarShapes();
 	/** What the hero does while the other objects are updated */
 	uint32 heroUpdate() const { return _heroUpdate; }
 	/** Whether some part of the object is on the screen */

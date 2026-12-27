@@ -35,7 +35,7 @@
 namespace Universe {
 
 // How the screens of a scene are connected
-enum { kExitsFourWays = 0xb4 };
+enum { kExitsFourWays = 0xb4, kExitsRing = 0x210 };
 
 enum {
 	kFrameRate = 25,
@@ -405,12 +405,12 @@ void UniverseEngine::scrollObjects(int screenNum, int sign) {
 	_objects.scroll(sign * (screenNum % screenColumns()) * kScreenWidth, sign * (screenNum / screenColumns()) * kScreenHeight);
 }
 
-/** Large scenes with square screens have items lying around */
-void UniverseEngine::spawnItems() {
+/** Large scenes with square screens have items lying around. Some of them only show a screen when the entrance is known */
+void UniverseEngine::spawnItems(bool isShown) {
 	const int screenNum = getVar(kVarScreen);
 	// Scenes can have different ways to draw their background, and all but one of them place the items
 	const uint16 style = _scene.headerWord(0x30);
-	if (style == 0xa2 || style == 0xa8 || style == 0x20a)
+	if (style == 0xa2 || style == 0xa8 || style == 0x20a || (!style && isShown))
 		_objects.spawnItems((screenNum % screenColumns()) * kScreenWidth, (screenNum / screenColumns()) * kScreenHeight);
 }
 
@@ -471,7 +471,7 @@ void UniverseEngine::showScreen(int num, uint32 map, uint32 objectList, uint32 h
 		warning("Screen %d of scene %d has no valid background", num, _sceneNum);
 	_objects.spawnSceneObjects();
 	scrollObjects(num, -1);
-	spawnItems();
+	spawnItems(true);
 	_objects.addObstacles();
 	_walker.stop();
 	setVar(kVarScaleDepth, -1);
@@ -479,7 +479,7 @@ void UniverseEngine::showScreen(int num, uint32 map, uint32 objectList, uint32 h
 
 /** Large scenes have a table of screens instead of routines for the exits */
 void UniverseEngine::changeScreen(int direction) {
-	enum { kRing = 0x210, kRow = 0x276 };
+	enum { kRow = 0x276 };
 	const uint32 table = getVarLong(kVarScreens);
 	const int style = _scene.headerWord(0x3a), screenNum = getVar(kVarScreen), columns = screenColumns();
 	const int heroX = getVar(kVarHeroX);
@@ -496,11 +496,11 @@ void UniverseEngine::changeScreen(int direction) {
 		return;
 	}
 
-	if (style != kRing && style != kRow) {
+	if (style != kExitsRing && style != kRow) {
 		warning("Unknown kind of exits %x in scene %d", style, _sceneNum);
 		return;
 	}
-	const bool left = heroX <= (style == kRing ? 144 : 128);
+	const bool left = heroX <= (style == kExitsRing ? 144 : 128);
 	int next = screenNum + (left ? -1 : 1);
 	if (style == kRow && (next < 0 || next >= columns))
 		return;
@@ -508,7 +508,7 @@ void UniverseEngine::changeScreen(int direction) {
 	setVar(kVarHeroX, heroX + (left ? 300 : -300));
 
 	uint32 routine;
-	if (style == kRing) {
+	if (style == kExitsRing) {
 		const uint32 entry = table + next * 20;
 		setVarLong(kVarTriggers, readLong(entry + 12));
 		showScreen(next, readLong(entry), readLong(entry + 4), readLong(entry + 8));
@@ -557,10 +557,14 @@ bool UniverseEngine::plainExit(uint32 address) {
 bool UniverseEngine::findExit(const Common::Point &pos, Common::Rect &area) {
 	const uint32 zones = getVarLong(kVarExitZones);
 	const uint16 style = _scene.headerWord(0x3a);
-	if (!zones || (style && style != kExitsFourWays))
+	if (!zones || (style && style != kExitsFourWays && style != kExitsRing))
 		return false;
 	for (uint32 zone = zones; (int16)readWord(zone) >= 0; zone += 10) {
 		const int left = (int16)readWord(zone), top = (int16)readWord(zone + 2), right = (int16)readWord(zone + 4), bottom = (int16)readWord(zone + 6);
+		// Some areas in the middle of the decks of the liner belong to side corridors
+		const int kMaxMargin = 16;
+		if (style == kExitsRing && right - left > kMaxMargin)
+			continue;
 		if (pos.x >= left && pos.x <= right && pos.y >= top && pos.y <= bottom) {
 			area = Common::Rect(left, top, right, bottom);
 			return true;

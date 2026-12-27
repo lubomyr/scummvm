@@ -30,7 +30,7 @@ namespace Universe {
 
 class UniverseEngine;
 
-/** One of the two machines in the bar of the Kaleev Way. The player leaves them with Q or Escape */
+/** A machine in the bar of the Kaleev Way or in a cabin of the liner. The player leaves them with Q or Escape */
 class ArcadeGame {
 protected:
 	enum { kFirstSprite = 111, kFramesPerSecond = 50 };
@@ -62,10 +62,15 @@ protected:
 	virtual bool play() = 0;
 
 private:
+	const uint32 _gameOverPicture;	// Position after the block of the scene
+	const uint32 _digits;			// In the memory of the scene
+	const int _digitTop;
+
 	bool waitForStart(const ByteArray &picture);
 
 public:
-	ArcadeGame(UniverseEngine *vm) : _vm(vm), _score(0), _lives(0) {}
+	ArcadeGame(UniverseEngine *vm, uint32 gameOverPicture, uint32 digits, int digitTop = 0)
+		: _vm(vm), _score(0), _lives(0), _gameOverPicture(gameOverPicture), _digits(digits), _digitTop(digitTop) {}
 	virtual ~ArcadeGame() {}
 
 	/** The colors are in the memory of the scene, the title is a position after its block */
@@ -141,6 +146,53 @@ protected:
 
 public:
 	Invaders(UniverseEngine *vm);
+};
+
+/** A maze with dots, and ghosts that can be eaten for a while */
+class GhostMaze : public ArcadeGame {
+private:
+	enum { kColumns = 20, kRows = 12, kTileSize = 16, kGhostCount = 6, kLevelCount = 8 };
+	enum GhostState { kHunting, kScared, kEaten };
+
+	struct Ghost : Thing {
+		GhostState state;
+
+		Ghost() : state(kHunting) {}
+	};
+
+	ByteArray _tiles;
+	byte _cells[kColumns * kRows];
+	byte _maze[kColumns * kTileSize * kRows * kTileSize];	// The picture without anything that moves
+	int _dotCount;
+	Thing _hero;
+	int _heroSteps;
+	int _wishX, _wishY;		// Where the player wants to go
+	Ghost _ghosts[kGhostCount];
+	int _ghostsOut, _untilGhost;
+	int _power;				// Time until the ghosts hunt again
+	int _level;
+	int _frame;
+	bool _caught;
+
+	void loadLevel();
+	void placeHero(int x);
+	void draw();
+	bool isFree(const Thing &thing, int dx, int dy) const;
+	void turnAtWalls(Thing &thing) const;
+	static void wrap(Thing &thing);
+	static bool isCentered(const Thing &thing);
+	void readKeys();
+	void updateHero();
+	void eatDot();
+	void updateHome();
+	bool turnGhost(Ghost &ghost, int direction) const;
+	void updateGhost(Ghost &ghost);
+
+protected:
+	bool play() override;
+
+public:
+	GhostMaze(UniverseEngine *vm);
 };
 
 } // End of namespace Universe

@@ -26,8 +26,8 @@
 namespace Universe {
 
 enum {
-	kGameOverPicture = 35994,	// Position after the block of the scene
-	kDigits = 0x79db4,		// In the memory of the scene
+	// The machines in the bar
+	kBarGameOverPicture = 35994, kBarDigits = 0x79db4,
 	kDigitSize = 8,
 	kMaxScore = 100000000
 };
@@ -83,9 +83,9 @@ void ArcadeGame::drawPicture(const ByteArray &data) {
 void ArcadeGame::drawDigits(uint32 value, int count, int right) {
 	for (int x = right - 8; count > 0; --count, x -= 8, value /= 10) {
 		for (int y = 0; y < kDigitSize; ++y) {
-			const byte line = _vm->readByte(kDigits + value % 10 * kDigitSize + y);
+			const byte line = _vm->readByte(_digits + value % 10 * kDigitSize + y);
 			for (int i = 0; i < 8; ++i) {
-				byte &pixel = _vm->_canvas[y * kScreenWidth + x + i];
+				byte &pixel = _vm->_canvas[(_digitTop + y) * kScreenWidth + x + i];
 				pixel = (pixel & ~1) | ((line >> (7 - i)) & 1);
 			}
 		}
@@ -110,7 +110,7 @@ bool ArcadeGame::waitForStart(const ByteArray &picture) {
 void ArcadeGame::run(uint32 colors, uint32 title) {
 	const SceneData &scene = _vm->_scene;
 	const ByteArray titlePicture = unpackRNC(scene.file(), scene.filePos(title));
-	const ByteArray gameOverPicture = unpackRNC(scene.file(), scene.filePos(kGameOverPicture));
+	const ByteArray gameOverPicture = unpackRNC(scene.file(), scene.filePos(_gameOverPicture));
 
 	uint16 palette[16];
 	for (int i = 0; i < ARRAYSIZE(palette); ++i)
@@ -150,7 +150,7 @@ enum {
 
 static const uint32 kLevelList = 0x795f6;	// Positions of the levels after the block of the scene
 
-BreakIn::BreakIn(UniverseEngine *vm) : ArcadeGame(vm), _brickCount(0), _ballCount(0), _batX(0), _lastBatX(0),
+BreakIn::BreakIn(UniverseEngine *vm) : ArcadeGame(vm, kBarGameOverPicture, kBarDigits), _brickCount(0), _ballCount(0), _batX(0), _lastBatX(0),
 	_hits(0), _bonus(0), _ballLost(false) {
 	memset(_bricks, 0, sizeof(_bricks));
 }
@@ -348,7 +348,7 @@ enum {
 	kFraction = 0x10000, kSpeedStep = 0x4000, kFasterStep = 0x2000, kStepDistance = 4 * kFraction, kMaxAlienSpeed = 8
 };
 
-Invaders::Invaders(UniverseEngine *vm) : ArcadeGame(vm), _alienCount(0), _blockX(0), _speed(0), _firstSpeed(0), _blockY(0),
+Invaders::Invaders(UniverseEngine *vm) : ArcadeGame(vm, kBarGameOverPicture, kBarDigits), _alienCount(0), _blockX(0), _speed(0), _firstSpeed(0), _blockY(0),
 	_step(0), _stepTime(0), _untilFaster(0), _killsPerSpeed(0), _shipHit(false), _crashed(false) {
 	memset(_aliens, 0, sizeof(_aliens));
 }
@@ -557,6 +557,300 @@ bool Invaders::play() {
 		}
 		if (!_alienCount)
 			startWave();
+	}
+}
+
+// The maze
+
+enum {
+	// Positions after the block of the scene
+	kMazeTiles = 37554, kMazeGameOverPicture = 42840,
+	// Memory of the scene
+	kMazeDigits = 0x790c4, kMazeLevels = 0x79164,
+
+	kCellDot = 11, kCellPower = 12,
+	kHeroSprite = 144, kGhostSprite = 160, kHomeSprite = 162, kEatenSprite = 164, kScaredSprite = 165,
+	kHomeX = 144, kHomeY = 80, kHeroStartX = 144, kHeroNextX = 128, kHeroStartY = 160,
+	kPowerTime = 512, kEatenTime = 16, kMaxGhostsOut = 4, kLastX = 304,
+	kDotPoints = 100, kGhostPoints = 1000, kMazeTileBytes = 128
+};
+
+GhostMaze::GhostMaze(UniverseEngine *vm) : ArcadeGame(vm, kMazeGameOverPicture, kMazeDigits, kRows * kTileSize), _dotCount(0), _heroSteps(0),
+	_wishX(0), _wishY(0), _ghostsOut(0), _untilGhost(0), _power(0), _level(0), _frame(0), _caught(false) {
+	memset(_cells, 0, sizeof(_cells));
+	memset(_maze, 0, sizeof(_maze));
+	_tiles = unpackRNC(vm->_scene.file(), vm->_scene.filePos(kMazeTiles));
+}
+
+void GhostMaze::loadLevel() {
+	enum { kLevelHeader = 8, kPlanes = 4 };
+	const ByteArray &file = _vm->_scene.file();
+	const uint32 pos = _vm->_scene.filePos(_vm->readLong(kMazeLevels + _level * 4)) + kLevelHeader;
+
+	_dotCount = 0;
+	memset(_maze, 0, sizeof(_maze));
+	for (int i = 0; i < kColumns * kRows; ++i) {
+		_cells[i] = pos + i < file.size() ? file[pos + i] : 0;
+		if (_cells[i] == kCellDot || _cells[i] == kCellPower)
+			++_dotCount;
+
+		const uint32 tile = _cells[i] * kMazeTileBytes;
+		if (tile + kMazeTileBytes > _tiles.size())
+			continue;
+		byte *dst = &_maze[(i / kColumns * kColumns * kTileSize + i % kColumns) * kTileSize];
+		for (int plane = 0; plane < kPlanes; ++plane) {
+			for (int y = 0; y < kTileSize; ++y) {
+				const uint16 line = READ_BE_UINT16(&_tiles[tile + (plane * kTileSize + y) * 2]);
+				for (int x = 0; x < kTileSize; ++x)
+					dst[y * kColumns * kTileSize + x] |= ((line >> (15 - x)) & 1) << plane;
+			}
+		}
+	}
+
+	_wishX = _wishY = 0;
+	for (int i = 0; i < kGhostCount; ++i)
+		_ghosts[i].frame = -1;
+	_ghostsOut = _untilGhost = 0;
+	placeHero(kHeroStartX);
+}
+
+void GhostMaze::placeHero(int x) {
+	_hero.place(kHeroSprite, x, kHeroStartY, 1, 0);
+}
+
+void GhostMaze::draw() {
+	clear();
+	memcpy(_vm->_canvas, _maze, sizeof(_maze));
+	drawSprite(_hero.frame, _hero.x, _hero.y);
+	drawSprite(kHomeSprite + ((_frame >> 3) & 1), kHomeX, kHomeY);
+	for (int i = 0; i < kGhostCount; ++i) {
+		const Ghost &ghost = _ghosts[i];
+		if (!ghost.active())
+			continue;
+		if (ghost.state == kEaten)
+			drawSprite(kEatenSprite, ghost.x, ghost.y);
+		else if (ghost.state == kScared)
+			drawSprite(kScaredSprite + ((_frame >> 1) & 1), ghost.x, ghost.y);
+		else
+			drawSprite(kGhostSprite + ((_frame >> 2) & 1), ghost.x, ghost.y);
+	}
+}
+
+/** Whether something in the middle of a tile can go to the next one. Tiles with power do not count, as in the original */
+bool GhostMaze::isFree(const Thing &thing, int dx, int dy) const {
+	const int x = (thing.x >> 4) + dx, y = (thing.y >> 4) + dy;
+	if (x < 0 || x >= kColumns || y < 0 || y >= kRows)
+		return false;
+	const byte cell = _cells[y * kColumns + x];
+	return !cell || cell == kCellDot;
+}
+
+/** Whatever reaches a wall goes back */
+void GhostMaze::turnAtWalls(Thing &thing) const {
+	if (thing.x < 0 || thing.x >= kLastX)
+		return;
+	const int x = (thing.x >> 4) + (thing.dx > 0 ? 1 : 0), y = (thing.y >> 4) + (thing.dy > 0 ? 1 : 0);
+	if (x >= kColumns || y < 0 || y >= kRows)
+		return;
+	const byte cell = _cells[y * kColumns + x];
+	if (cell && cell != kCellDot && cell != kCellPower) {
+		thing.dx = -thing.dx;
+		thing.dy = -thing.dy;
+	}
+}
+
+/** The tunnels lead to the other side */
+void GhostMaze::wrap(Thing &thing) {
+	const int kWay = 352;
+	if (thing.x <= -16)
+		thing.x += kWay;
+	else if (thing.x >= 336)
+		thing.x -= kWay;
+}
+
+bool GhostMaze::isCentered(const Thing &thing) {
+	return !((thing.x | thing.y) & (kTileSize - 1));
+}
+
+/** Besides the arrow keys of the original, a click shows the way */
+void GhostMaze::readKeys() {
+	int x = 0, y = 0;
+	if (_vm->keyDown(UniverseEngine::kKeyUp)) {
+		y = -1;
+	} else if (_vm->keyDown(UniverseEngine::kKeyDown)) {
+		y = 1;
+	} else if (_vm->keyDown(UniverseEngine::kKeyLeft)) {
+		x = -1;
+	} else if (_vm->keyDown(UniverseEngine::kKeyRight)) {
+		x = 1;
+	} else if (_vm->clicked()) {
+		const int dx = _vm->mouse().x - _hero.x - kTileSize / 2, dy = _vm->mouse().y - _hero.y - kTileSize / 2;
+		if (ABS(dx) > ABS(dy))
+			x = dx < 0 ? -1 : 1;
+		else
+			y = dy < 0 ? -1 : 1;
+	}
+	if (x || y) {
+		_wishX = x;
+		_wishY = y;
+	}
+}
+
+void GhostMaze::updateHero() {
+	const int direction = _hero.dx ? (_hero.dx > 0 ? 1 : 3) : (_hero.dy < 0 ? 0 : 2);
+	readKeys();
+	++_heroSteps;
+	_hero.frame = kHeroSprite + direction * 4 + ((_heroSteps >> 2) & 3);
+
+	// He can turn back everywhere, but only turn to the side in the middle of a tile
+	if (_hero.x >= 0 && _hero.x < kLastX) {
+		if (_wishX && (_hero.dx || (!(_hero.y & 15) && isFree(_hero, _wishX, 0)))) {
+			_hero.dx = _wishX;
+			_hero.dy = 0;
+			_wishX = 0;
+		}
+		if (_wishY && (_hero.dy || (!(_hero.x & 15) && isFree(_hero, 0, _wishY)))) {
+			_hero.dy = _wishY;
+			_hero.dx = 0;
+			_wishY = 0;
+		}
+	}
+	turnAtWalls(_hero);
+	eatDot();
+	wrap(_hero);
+	if (_power > 0)
+		--_power;
+}
+
+void GhostMaze::eatDot() {
+	if (_hero.x < 0 || _hero.x >= kScreenWidth || !isCentered(_hero))
+		return;
+	byte &cell = _cells[(_hero.y >> 4) * kColumns + (_hero.x >> 4)];
+	if (cell != kCellDot && cell != kCellPower)
+		return;
+	if (cell == kCellPower) {
+		_power = kPowerTime;
+		for (int i = 0; i < kGhostCount; ++i) {
+			if (_ghosts[i].active() && _ghosts[i].state == kHunting)
+				_ghosts[i].state = kScared;
+		}
+	}
+	cell = 0;
+	for (int y = 0; y < kTileSize; ++y)
+		memset(&_maze[(_hero.y + y) * kColumns * kTileSize + _hero.x], 0, kTileSize);
+	--_dotCount;
+	_score += kDotPoints;
+}
+
+/** The ghosts leave their home one after the other */
+void GhostMaze::updateHome() {
+	if (--_untilGhost >= 0)
+		return;
+	_untilGhost = 256 - _level * 16;
+	if (_ghostsOut == kMaxGhostsOut)
+		return;
+	++_ghostsOut;
+	for (int i = 0; i < kGhostCount; ++i) {
+		if (!_ghosts[i].active()) {
+			_ghosts[i].place(kGhostSprite, kHomeX, kHomeY, -1, 0);
+			_ghosts[i].state = kHunting;
+			break;
+		}
+	}
+}
+
+bool GhostMaze::turnGhost(Ghost &ghost, int direction) const {
+	static const int8 kDirections[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
+	const int dx = kDirections[direction][0], dy = kDirections[direction][1];
+	if (!isFree(ghost, dx, dy))
+		return false;
+	ghost.dx = dx;
+	ghost.dy = dy;
+	return true;
+}
+
+void GhostMaze::updateGhost(Ghost &ghost) {
+	if (ghost.state == kEaten) {
+		if (++ghost.timer >= kEatenTime) {
+			ghost.frame = -1;
+			--_ghostsOut;
+			_untilGhost = 64 - _level * 4;
+		}
+		return;
+	}
+
+	const int dx = ghost.dx, dy = ghost.dy;
+	turnAtWalls(ghost);
+	if (ghost.dx != dx || ghost.dy != dy) {
+		for (int i = 0; i < 8; ++i)
+			turnGhost(ghost, _vm->getRandomNumber(3));
+	}
+	if (ghost.x >= 0 && ghost.x < kLastX && isCentered(ghost)) {
+		// Sometimes it takes a way to the side
+		int direction = ghost.dx ? 0 : 2;
+		if (!isFree(ghost, ghost.dx ? 0 : -1, ghost.dx ? -1 : 0))
+			++direction;
+		if (!_vm->getRandomNumber(1))
+			turnGhost(ghost, direction);
+	}
+
+	if ((_hero.x >> 4) == (ghost.x >> 4) && (_hero.y >> 4) == (ghost.y >> 4)) {
+		if (ghost.state == kScared) {
+			ghost.state = kEaten;
+			ghost.timer = 0;
+			ghost.dx = ghost.dy = 0;
+			_score += kGhostPoints;
+			return;
+		}
+		_caught = true;
+	}
+	wrap(ghost);
+	if (!_power)
+		ghost.state = kHunting;
+}
+
+bool GhostMaze::play() {
+	enum { kPause = 20 };
+	_lives = 3;
+	_power = 0;
+	for (_level = 0;; _level = (_level + 1) % kLevelCount) {
+		loadLevel();
+		// A level that cannot be read must not lead to an endless loop
+		if (!_dotCount)
+			return false;
+
+		while (_dotCount > 0) {
+			++_frame;
+			draw();
+			if (!show())
+				return false;
+
+			_hero.move();
+			updateHero();
+			updateHome();
+			for (int i = 0; i < kGhostCount; ++i) {
+				if (!_ghosts[i].active())
+					continue;
+				_ghosts[i].move();
+				updateGhost(_ghosts[i]);
+			}
+
+			if (_caught && _dotCount > 0) {
+				_caught = false;
+				draw();
+				for (int i = 0; i < kPause; ++i) {
+					if (!show())
+						return false;
+				}
+				for (int i = 0; i < kGhostCount; ++i)
+					_ghosts[i].frame = -1;
+				_ghostsOut = _untilGhost = 0;
+				placeHero(kHeroNextX);
+				if (--_lives < 0)
+					return true;
+			}
+		}
+		_caught = false;
 	}
 }
 

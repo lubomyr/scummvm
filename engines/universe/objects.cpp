@@ -136,6 +136,16 @@ void ObjectManager::spawnSceneObjects() {
 }
 
 /** Create the items that are on the current screen, unless the player has taken them */
+void ObjectManager::addFarShapes() {
+	const uint32 kIsFarShape = 0x400000;
+	for (int i = 1; i < kObjectCount; ++i) {
+		const Object &obj = _objects[i];
+		const Frame *frame = obj.active() ? frameOf(obj) : nullptr;
+		if (frame && !obj.hasFlag(Object::kHidden) && (obj.getLong(22) & kIsFarShape))
+			_vm->_background.addFarShape(*frame, obj.get(Object::kX), obj.get(Object::kY) + frame->yOffset);
+	}
+}
+
 void ObjectManager::spawnItems(int left, int top) {
 	enum { kItemRecords = 0xe584, kItemRecordSize = 32, kItemDefinition = 0xeb66 };
 	for (uint32 item = kItemRecords; (int16)_vm->readWord(item) >= 0; item += kItemRecordSize) {

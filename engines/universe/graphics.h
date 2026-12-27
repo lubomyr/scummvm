@@ -111,6 +111,8 @@ public:
 	void copyFrom(const byte *canvas, const Common::Rect &area);
 	/** Make the lower part of a sprite an obstacle */
 	void addObstacle(const Frame &frame, int x, int y, int firstRow);
+	/** Things in the distance are hidden behind this shape */
+	void addFarShape(const Frame &frame, int x, int y);
 
 private:
 	void loadPlanes(const byte *data, uint size);

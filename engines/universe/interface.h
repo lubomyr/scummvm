@@ -51,7 +51,10 @@ struct Target {
 /** The icons at the bottom of the screen, the cursor, the inventory and texts on screen */
 class Interface {
 public:
-	enum { kPanelWidth = 320, kPanelHeight = 224, kPanelTop = 176 };
+	enum {
+		kPanelWidth = 320, kPanelHeight = 224, kPanelTop = 176,
+		kIconsTop = 188	// Things behind the line of text can still be clicked
+	};
 
 	// Bits of targets and items that tell what can be done with them
 	enum ActionBit {
