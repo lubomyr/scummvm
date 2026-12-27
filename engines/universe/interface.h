@@ -195,6 +195,8 @@ public:
 
 	void addItem(uint32 item, uint32 flags);
 	void removeItem(int slot);
+	/** Put another item into the place of the first one, if Boris has it */
+	void replaceItem(uint32 item, uint32 newItem);
 	void dropItem(uint32 item);
 	/** The item that the player is using */
 	void removeUsedItem();

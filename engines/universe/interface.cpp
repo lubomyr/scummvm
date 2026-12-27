@@ -637,6 +637,16 @@ void Interface::removeUsedItem() {
 		removeItem((slot - kInventory) / 8);
 }
 
+void Interface::replaceItem(uint32 item, uint32 newItem) {
+	for (int i = 0; i < kInventorySize; ++i) {
+		if (itemAddress(i) != item)
+			continue;
+		_vm->writeLong(kInventory + i * 8, newItem);
+		_vm->writeLong(kInventory + i * 8 + 4, _vm->readLong(newItem - 4));
+		return;
+	}
+}
+
 bool Interface::hasItem(uint32 item) const {
 	for (int i = 0; i < kInventorySize; ++i) {
 		if (itemAddress(i) == item)
@@ -1279,6 +1289,8 @@ bool Interface::call(uint32 address) {
 			return true;
 		_vm->restoreHeroUpdate();
 		_vm->setVarByte(kVarInputBlocked, 0);
+		// The place of the action may have started waypoints, which would keep the next ones from starting
+		_vm->setVarByte(kVarOnWaypoints, 0);
 		setActionDepth(_vm->readWord(record + kActionEndDepth));
 		const uint32 end = actionRoutine(_vm->readLong(record + kActionEnd));
 		if (end)

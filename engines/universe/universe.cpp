@@ -367,6 +367,7 @@ bool UniverseEngine::loadScene(int num) {
 	setVarByte(kVarHeroOrder, 0);
 	setVarByte(kVarPanelOpen, 0);
 	setVarByte(kVarActionActive, 0);
+	setVarByte(kVarNoWrapping, 0);
 	setVarLong(kVarMode, 0);
 	setVarLong(kVarDelayedCall, 0);
 	setVarLong(kVarSavedUpdate, 0);
@@ -513,6 +514,8 @@ void UniverseEngine::changeScreen(int direction) {
 	const uint32 table = getVarLong(kVarScreens);
 	const int style = _scene.headerWord(0x3a), screenNum = getVar(kVarScreen), columns = screenColumns();
 	const int heroX = getVar(kVarHeroX);
+	if (!table)
+		return;
 
 	if (style == kExitsFourWays) {
 		const uint32 exit = table + screenNum * 44 + 12 + (direction & 3) * 8;

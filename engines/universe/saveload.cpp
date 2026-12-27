@@ -110,6 +110,9 @@ bool UniverseEngine::syncState(Common::Serializer &s) {
 	_objects.sync(s);
 	_background.sync(s);
 
+	// Saved games only contain what has changed in them
+	if (s.isLoading())
+		_logic->restoreAnimations();
 	if (s.getVersion() >= 2 && !_animations.sync(s))
 		return false;
 

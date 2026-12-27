@@ -8880,6 +8880,1082 @@ public:
 	}
 };
 
+/** The civic square of Coros. The Baron waits there, and Boris sees where he got his orders */
+class Scene29 : public SceneLogic {
+private:
+	enum {
+		kBaronMusic = 29, kSquareMusic = 24,
+		kFlagBaronMet = 98, kFlagBaronBeaten = 99,
+		kFrameBaronDown = 148,
+		kBaronsThing = 0xe974,
+
+		// The vision
+		kVisionPalette = 51280, kVisionPicture = 52586, kVisionAnimations = 60024,
+		kVisionFrames = 112, kTextVision = 0x800b,
+
+		// Later calls
+		kMeetBaron = 0x780b4, kThankBaron = 0x78142, kSeeVision = 0x781b2
+	};
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	void walkTo(uint32 waypoints) {
+		_vm->setVarByte(kVarOnWaypoints, 0xff);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarLong(kVarWaypoints, waypoints);
+	}
+
+	/** The Baron sees Boris in spite of the cloak, and it stops working */
+	void uncover() {
+		Object &hero = _vm->_objects.hero();
+		if (!_vm->getVar(kVarInvisible))
+			return;
+		_vm->_interface.setSpeaker(Common::Point(110, 120), 32, 48);
+		_vm->_interface.speak(0x800a, true);
+		_vm->setVar(kVarInvisible, 0);
+		hero.set(Object::kFlags, hero.get(Object::kFlags) & ~Object::kShadow);
+	}
+
+	void seeVision() {
+		const Common::ScopedPtr<Background> picture(new Background(_vm->_background));
+		const Common::ScopedPtr<BackgroundAnimations> animations(new BackgroundAnimations(_vm->_animations));
+		const uint32 list = _vm->getVarLong(kVarAnimations);
+		Common::Array<Object> objects;
+		for (int i = 0; i < ObjectManager::kObjectCount; ++i)
+			objects.push_back(*_vm->_objects.get(i));
+
+		_vm->setVarByte(kVarCursorHidden, 0xff);
+		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(kVisionPalette), _vm->screenFormat());
+		_vm->_background.loadPicture(_vm->_scene, kVisionPicture);
+		_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kVisionAnimations)));
+		_vm->setVarLong(kVarAnimations, 0);
+		for (int i = 1; i < ObjectManager::kObjectCount; ++i) {
+			_vm->_objects.get(i)->set(Object::kFrame, -1);
+			_vm->_objects.get(i)->setLong(Object::kUpdate, 0);
+			_vm->_objects.get(i)->setLong(Object::kScript, 0);
+		}
+		Object &hero = _vm->_objects.hero();
+		hero.set(Object::kFlags, hero.get(Object::kFlags) | Object::kHidden);
+		hero.setLong(Object::kUpdate, 0);
+		hero.setLong(Object::kScript, 0);
+
+		_vm->skipFrame();
+		_vm->_interface.showText(kTextVision);
+		for (int i = 0; i < kVisionFrames && !_vm->interrupted(); ++i) {
+			_vm->skipFrame();
+			_vm->waitFrames(2);
+		}
+		_vm->waitFrames(20);
+
+		for (int i = 0; i < ObjectManager::kObjectCount; ++i)
+			*_vm->_objects.get(i) = objects[i];
+		_vm->_background = *picture;
+		_vm->_animations = *animations;
+		_vm->setVarLong(kVarAnimations, list);
+		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(_vm->_scene.headerLong(0)), _vm->screenFormat());
+		_vm->setVarByte(kVarCursorHidden, 0);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->playMusic(kSquareMusic);
+	}
+
+public:
+	Scene29(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		switch (address) {
+		case 0x78092:
+			if (!_vm->testFlag(kFlagBaronMet)) {
+				_vm->setVarByte(kVarInputBlocked, 0xff);
+				callLater(4, kMeetBaron);
+			}
+			return true;
+		case kMeetBaron:
+			_vm->setFlag(kFlagBaronMet);
+			_vm->_interface.runAction(0);
+			return true;
+		case 0x780cc:
+			_vm->playMusic(kBaronMusic);
+			return true;
+		case 0x78168:
+			uncover();
+			return true;
+		case 0x781a4:
+			callLater(0, kSeeVision);
+			return true;
+		case kSeeVision:
+			seeVision();
+			return true;
+
+		// Boris takes what the Baron has lost
+		case 0x780d8:
+			walkTo(0x787ea);
+			return true;
+		case 0x780ea:
+			_vm->_interface.runAction(1);
+			return true;
+		case 0x780f6: {
+			walkTo(0x787f8);
+			Object *baron = _vm->_objects.findByFrame(kFrameBaronDown);
+			if (baron) {
+				baron->setLong(Object::kScript, 0x78702);
+				baron->setLong(Object::kScriptTimer, 0);
+			}
+			_vm->_interface.addItem(kBaronsThing, _vm->readLong(kBaronsThing - 4));
+			_vm->setFlag(kFlagBaronBeaten);
+			callLater(0, kThankBaron);	// When everybody is drawn
+			return true;
+		}
+		case kThankBaron:
+			_vm->_interface.heroSay(0x800c);
+			return true;
+		case 0x78152:
+			_vm->setVarByte(kVarInputBlocked, 0);
+			return true;
+
+		case 0x78158:
+			_vm->changeScene(28, 3);
+			return true;
+		case 0x7832c:
+			if (!obj)
+				return false;
+			updateBattle(_vm, *obj, 0x7842a, 0x78448, 0x78466);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** The back street of Coros. Droids guard the wall in front of the old passages below the city */
+class Scene30 : public SceneLogic {
+private:
+	enum {
+		kDroidsMusic = 31, kBaronMusic = 32,
+		kFlagHasChip = 99, kFlagWallOpen = 100,
+		kFrameWall = 116, kFrameDroid = 146, kFrameDroidFollows = 148,
+		kDroidCount = 4, kDroidAreas = 0x784e2, kDroidAreaSize = 16, kTextFriendlyDroid = 0x801c,
+
+		// Items, by their addresses in the inventory
+		kPoweredGem = 0xe9d4, kEmptyGem = 0xe954,
+
+		// Memory of the scene
+		kDroid = 0x7809e,
+
+		// Later calls
+		kDoshivExplains = 0x7814c, kFlee = 0x7821c
+	};
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	void startScript(Object *obj, uint32 script) {
+		if (!obj)
+			return;
+		obj->setLong(Object::kScript, script);
+		obj->setLong(Object::kScriptTimer, 0);
+	}
+
+	/** There is a hole in the wall now */
+	Object *breakWall() {
+		Object *wall = _vm->_objects.findByFrame(kFrameWall);
+		if (wall)
+			wall->set(Object::kFlags, wall->get(Object::kFlags) | 0xff00);
+		return _vm->_objects.spawn(0x7840c, 205, 154);
+	}
+
+	void enter() {
+		if (_vm->testFlag(kFlagWallOpen)) {
+			Object *hole = breakWall();
+			if (hole) {
+				hole->setLong(Object::kScript, 0);
+				hole->set(Object::kFlags, hole->get(Object::kFlags) + 2);
+			}
+			Object *droid = _vm->_objects.findByFrame(kFrameDroid);
+			if (droid) {
+				droid->setLong(Object::kPathY, 0);
+				droid->set(Object::kX, droid->get(Object::kX) - 96);
+				droid->set(Object::kFlags, droid->get(Object::kFlags) + 1);
+			}
+		}
+		if (_vm->testFlag(kFlagHasChip)) {
+			// The droids think that Boris is the Baron
+			for (int i = 0; i < kDroidCount; ++i)
+				_vm->writeWord(kDroidAreas + i * kDroidAreaSize + 8, kTextFriendlyDroid);
+			Object *droid = _vm->_objects.findByFrame(kFrameDroid);
+			if (droid)
+				droid->set(60, 0);
+		}
+	}
+
+	/** The droid shoots at the wall, and the cloaking device has lost its power */
+	void obey() {
+		const uint32 num = _vm->readLong(kDroid);
+		if (num > 0 && num < ObjectManager::kObjectCount)
+			startScript(_vm->_objects.get(num), 0x785a8);
+		_vm->setFlag(kFlagWallOpen);
+		_vm->_interface.replaceItem(kPoweredGem, kEmptyGem);
+	}
+
+public:
+	Scene30(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		switch (address) {
+		case 0x780a2:
+			enter();
+			return true;
+		case 0x780a8:	// Together with Doshiv
+			enter();
+			_vm->_objects.spawn(0x7830c, 24, 141);
+			return true;
+		case 0x78142:
+			callLater(0, kDoshivExplains);
+			return true;
+		case kDoshivExplains:
+			_vm->_interface.heroSay(0x8001);
+			_vm->_interface.heroSay(0x801f);
+			return true;
+
+		// The droids
+		case 0x780c2:
+			_vm->playMusic(kDroidsMusic);
+			return true;
+		case 0x78160:
+			for (int i = 0; i < ObjectManager::kObjectCount; ++i) {
+				if (_vm->_objects.get(i) == obj)
+					_vm->writeLong(kDroid, i);
+			}
+			return true;
+		case 0x78168:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+		case 0x7816e:
+			obey();
+			return true;
+		case 0x781c6:
+			breakWall();
+			return true;
+		case 0x7825e:
+			_vm->gameOver(0x8020, 0x784c0, 59, 88);
+			return true;
+
+		// Boris goes through the wall, and the Baron follows him
+		case 0x78204:
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->setVarByte(kVarOnWaypoints, 0xff);
+			callLater(32, kFlee);
+			return true;
+		case kFlee:
+			_vm->_interface.heroSay(0x801e);
+			_vm->_interface.runAction(3);
+			return true;
+		case 0x780ce:
+			_vm->playMusic(kBaronMusic);
+			return true;
+		case 0x781ea:
+			startScript(_vm->_objects.findByFrame(kFrameDroidFollows), 0x786aa);
+			return true;
+		case 0x78236:
+			_vm->changeScene(31, 0);
+			return true;
+
+		case 0x7824e:
+			_vm->changeScene(27, 3);
+			return true;
+		case 0x78272:
+			if (!obj)
+				return false;
+			updateBattle(_vm, *obj, 0x78466, 0x78484, 0x784a2);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/**
+ * The old passages below Coros, a row of screens. Three droids follow the chip of the Baron
+ * until Boris throws it to the lizard at the end.
+ */
+class Scene31 : public SceneLogic {
+private:
+	enum {
+		kPassageMusic = 33, kLizardMusic = 35,
+		kFlagHasChip = 99, kFlagRockGone = 101, kFlagDroidCrushed = 102, kFlagDoorOpen = 103, kFlagHidden = 104,
+		kFlagDoorChecked = 105, kFlagRockFalls = 106, kFlagInRecess = 107, kFlagLizardRoom = 112, kFlagDroidLured = 113,
+		kFlagBehindTail = 114, kFlagLizardFights = 115, kFlagChipThrown = 116, kFlagVentUsed = 118,
+		kFlagHasBattery = 147, kFlagLizardSeen = 149,
+
+		kFrameDroidLeft = 147, kFrameRock = 184, kFrameDoor = 200, kFrameBattery = 208, kFrameLedge = 214,
+		kFrameCaughtInPassage = 215, kFrameCaughtByLizard = 217,
+
+		kWait = 60, kDroidTurnTime = 32, kDroidPauseTime = 1000,
+		kSharedFrames = 151,	// Sprites that the room of the lizard does not replace
+		kLizardScreen = 15, kPassageFloor = 123, kLizardFloor = 165,
+
+		// Items, by their addresses in the inventory
+		kChip = 0xe974, kBatteryHere = 0x7964c, kBattery = 0xe9b4,
+
+		// Positions after the block of the scene
+		kLizardPalette = 134900, kLizardPicture = 137092, kLizardAnimations = 162076, kLizardSprites = 166182,
+
+		// Lists of the scene
+		kLizardObjects = 0x7939e, kLizardHotspots = 0x7a692, kLizardTriggers = 0x792ea,
+		kTriggersDoorOpen = 0x79244, kTriggersDoorShut = 0x7926e, kWaypoints = 0x780d2, kScreenTable = 0x790bc,
+		kDroid = 0x7956c, kDeath = 0x7960a, kDeathFrame = 0x79610,
+
+		// Memory of the scene. Objects are stored by their numbers
+		kRockObject = 0x780aa, kLizardObject = 0x780ae, kChipObject = 0x780b2,
+
+		// Later calls
+		kStart = 0x78272, kDescribeLizard = 0x7835a, kStayInRecess = 0x7856e, kStayBehindTail = 0x787de,
+		kDoorOpens = 0x78784, kDoorCloses = 0x7878e,
+		kWaitInRecess = 0x78578, kWaitBehindTail = 0x787ec, kFinishAction = 0x8a14,
+		kHitByLizard = 0x78fa8, kPieceLands = 0x78e9a
+	};
+
+	void callLater(int frames, uint32 routine) {
+		_vm->setVar(kVarDelay, frames);
+		_vm->setVarLong(kVarDelayedCall, routine);
+	}
+
+	void startScript(Object *obj, uint32 script) {
+		if (!obj)
+			return;
+		obj->setLong(Object::kScript, script);
+		obj->setLong(Object::kScriptTimer, 0);
+	}
+
+	void remember(uint32 address, const Object *obj) {
+		uint32 result = 0;
+		for (int i = 1; i < ObjectManager::kObjectCount; ++i) {
+			if (_vm->_objects.get(i) == obj)
+				result = i;
+		}
+		_vm->writeLong(address, result);
+	}
+
+	Object *recall(uint32 address) {
+		const uint32 num = _vm->readLong(address);
+		return num > 0 && num < ObjectManager::kObjectCount ? _vm->_objects.get(num) : nullptr;
+	}
+
+	void removeLastSpawned() {
+		Object *obj = _vm->_objects.lastSpawned();
+		if (obj)
+			obj->set(Object::kFrame, -1);
+	}
+
+	// Screens
+
+	/** The droids and the passages do not form a circle although the table of screens does */
+	void enterPassage() {
+		_vm->setVarByte(kVarNoWrapping, 0xff);
+		_vm->setVar(kVarForcedY, kPassageFloor);
+		_vm->writeWord(kDeathFrame, kFrameCaughtInPassage);
+	}
+
+	/** Boris only comes here once. If the droids have caught him, he starts again */
+	void forgetChase() {
+		static const byte kFlags[] = {
+			kFlagRockGone, kFlagDroidCrushed, kFlagDoorOpen, kFlagHidden, kFlagDoorChecked, kFlagRockFalls, kFlagLizardRoom,
+			kFlagDroidLured, kFlagBehindTail, kFlagLizardFights, kFlagChipThrown
+		};
+		for (int i = 0; i < ARRAYSIZE(kFlags); ++i)
+			_vm->setFlag(-kFlags[i]);
+		if (_vm->testFlag(kFlagHasChip) && !_vm->_interface.hasItem(kChip))
+			_vm->_interface.addItem(kChip, _vm->readLong(kChip - 4));
+	}
+
+	bool isLizardRoom() const { return _vm->getVarLong(kVarHotspots) == kLizardHotspots; }
+
+	void loadLizardSprites() {
+		if (!_vm->_sprites.append(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kLizardSprites)), kSharedFrames))
+			warning("The lizard has no sprites");
+		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(kLizardPalette), _vm->screenFormat());
+	}
+
+	void showLizardRoom() {
+		loadLizardSprites();
+		if (!_vm->_background.loadPicture(_vm->_scene, kLizardPicture))
+			warning("The lizard has no background");
+		_vm->_objects.addObstacles();
+		_vm->writeWord(kDeathFrame, kFrameCaughtByLizard);
+		_vm->setVar(kVarForcedY, kLizardFloor);
+		callLater(4, kDescribeLizard);
+	}
+
+	/** Boris falls through the ceiling */
+	void fallIntoLizardRoom(Object &hero) {
+		for (int i = 1; i < ObjectManager::kObjectCount; ++i)
+			_vm->_objects.get(i)->reset();
+		_vm->setVarLong(kVarObjectList, kLizardObjects);
+		_vm->_objects.spawnSceneObjects();
+		showLizardRoom();
+		_vm->setVar(kVarMusicOverride, kLizardMusic);
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		_vm->setVarLong(kVarHotspots, kLizardHotspots);
+		_vm->setVarLong(kVarTriggers, kLizardTriggers);
+		_vm->setVarLong(kVarScreens, 0);
+		hero.set(Object::kFrame, 139);
+		startScript(&hero, 0x7a380);
+	}
+
+	void enterLizardRoom() {
+		_vm->setVar(kVarHeroY, _vm->getVar(kVarHeroY) + 48);
+		showLizardRoom();
+		_vm->setFlag(kFlagLizardRoom);
+		restoreAnimations();
+		_vm->playMusic(kLizardMusic);
+	}
+
+	/** The last screen of the passages, which has two entrances */
+	void leaveLizardRoom() {
+		if (_vm->getVar(kVarHeroX) < 160)
+			return;
+		const SceneData &scene = _vm->_scene;
+		if (!_vm->_sprites.append(unpackRNC(scene.file(), scene.filePos(scene.headerLong(0x08))), kHeroFrames))
+			warning("The passages have no sprites");
+		_vm->_palette.load(scene.file(), scene.filePos(scene.headerLong(0)), _vm->screenFormat());
+		_vm->_animations.load(ByteArray());
+		_vm->setVar(kVarHeroY, _vm->getVar(kVarHeroY) - 48);
+		_vm->setVar(kVarForcedY, kPassageFloor);
+		_vm->setFlag(-kFlagLizardRoom);
+		_vm->playMusic(kPassageMusic);
+		_vm->writeWord(kDeathFrame, kFrameCaughtInPassage);
+	}
+
+	/** Some passages lead to another row of screens */
+	void takeBranch(int screen, int x, int y) {
+		enum { kScreenSize = 20 };
+		const uint32 entry = kScreenTable + screen * kScreenSize;
+		_vm->setVarLong(kVarTriggers, _vm->readLong(entry + 12));
+		_vm->showScreen(screen, _vm->readLong(entry), _vm->readLong(entry + 4), _vm->readLong(entry + 8));
+		_vm->setVar(kVarHeroX, x);
+		_vm->setVar(kVarHeroY, y);
+	}
+
+	void moveToNextScreen(int x, int y) {
+		_vm->changeScreen(0);
+		_vm->setVar(kVarHeroX, x);
+		_vm->setVar(kVarHeroY, y);
+	}
+
+	// Places to hide
+
+	/** Boris stays where he is until the player clicks */
+	bool isDisturbed() {
+		_vm->setVarByte(kVarInputBlocked, 0xff);
+		return _vm->clicked() || _vm->rightClicked();
+	}
+
+	void leaveHidingPlace(Object &hero, uint32 script, int flag) {
+		_vm->_walker.reset();	// The click has no other meaning
+		startScript(&hero, script);
+		hero.setLong(Object::kUpdate, kFinishAction);
+		_vm->setFlag(-flag);
+	}
+
+	// Rock and door
+
+	void dropRock() {
+		startScript(_vm->_objects.findByFrame(kFrameRock), 0x79afe);
+		_vm->setFlag(kFlagRockGone);
+		_vm->setFlag(kFlagRockFalls);
+	}
+
+	void updateRock(Object &rock) {
+		remember(kRockObject, &rock);
+		rock.set(Object::kFlags, rock.get(Object::kFlags) | Object::kPersistent);
+		if (rock.get(Object::kY) >= 400) {
+			_vm->setFlag(-kFlagRockFalls);
+			rock.set(Object::kFrame, -1);
+			return;
+		}
+		const int time = rock.get(Object::kPathXRepeat) - 1;
+		rock.set(Object::kPathXRepeat, time < 0 ? 2 : time);
+		if (time < 0)
+			_vm->_objects.spawn(0x7954e, rock.get(Object::kX) + 24, rock.get(Object::kY) + 24);
+	}
+
+	void placeDoor() {
+		// The wall hides the door when it slides aside
+		for (int y = 70; y < 134; ++y)
+			memset(_vm->_background._farMask + y * kScreenWidth + 16, 1, 59);
+		Object *door = _vm->_objects.lastSpawned();
+		if (door && _vm->testFlag(kFlagDoorOpen)) {
+			door->set(Object::kX, door->get(Object::kX) - 52);
+			_vm->setVarLong(kVarTriggers, kTriggersDoorOpen);
+		}
+	}
+
+	void moveDoor() {
+		const bool wasSet = _vm->testFlag(kFlagDoorOpen);
+		_vm->setFlag(wasSet ? -kFlagDoorOpen : (int)kFlagDoorOpen);
+		startScript(_vm->_objects.findByFrame(kFrameDoor), wasSet ? 0x79c2e : 0x79c16);
+		callLater(25, wasSet ? kDoorCloses : kDoorOpens);
+	}
+
+	// Droids
+
+	void sendDroids(Object &source) {
+		enum { kInterval = 500 };
+		if (source.get(Object::kPathXRepeat) + 1 < kInterval) {
+			source.set(Object::kPathXRepeat, source.get(Object::kPathXRepeat) + 1);
+			return;
+		}
+		source.set(Object::kPathXRepeat, 0);
+		source.set(Object::kPathYRepeat, source.get(Object::kPathYRepeat) - 1);
+		if (source.get(Object::kPathYRepeat) < 0) {
+			source.set(Object::kFrame, -1);
+			return;
+		}
+		Object *droid = _vm->_objects.spawn(kDroid, source.get(Object::kX) - 16, 78);
+		if (droid)
+			droid->set(kWait, kDroidTurnTime);
+	}
+
+	/** The falling rock takes the droid with it */
+	void checkRock(Object &droid) {
+		const Object *rock = _vm->testFlag(kFlagRockFalls) ? recall(kRockObject) : nullptr;
+		if (!rock || ABS(rock->get(Object::kX) - droid.get(Object::kX)) > 32 || rock->get(Object::kY) + 40 < droid.get(Object::kY))
+			return;
+		droid.set(Object::kSpeedX, 0);
+		droid.set(Object::kSpeedY, 0);
+		droid.setLong(Object::kPathX, 0);
+		droid.setLong(Object::kPathY, 0);
+		droid.setLong(Object::kUpdate, 0);
+		startScript(&droid, 0x79b38);
+	}
+
+	void catchHero(const Object &droid) {
+		if (_vm->testFlag(kFlagDroidLured) || _vm->testFlag(kFlagBehindTail))
+			return;
+		const Object &hero = _vm->_objects.hero();
+		const int x = hero.get(Object::kX), y = hero.get(Object::kY), left = droid.get(Object::kX) + 8, top = droid.get(Object::kY);
+		if (x + 32 >= left && x <= left + 32 && y + 48 >= top && y <= top + 48)
+			_vm->gameOver(0x8038, kDeath, 59, 86);
+	}
+
+	void updateDroid(Object &droid) {
+		checkRock(droid);
+		catchHero(droid);
+		if (droid.get(kWait) >= 0) {
+			droid.set(kWait, droid.get(kWait) - 1);
+			return;
+		}
+
+		const int position = _vm->getVar(kVarScreen) * kScreenWidth + droid.get(Object::kX);
+		if (position < 0 || position / kScreenWidth > kLizardScreen + 1)
+			return;
+		uint32 list = _vm->readLong(kWaypoints + position / kScreenWidth * 4);
+		if (!list)
+			return;
+		for (; (int16)_vm->readWord(list) >= 0; list += 6) {
+			if (_vm->readWord(list) != position % kScreenWidth)
+				continue;
+			droid.set(kWait, kDroidTurnTime);
+			_vm->callRoutine(_vm->readLong(list + 2), &droid);
+			return;
+		}
+	}
+
+	/** The droid only turns when it comes from one side */
+	void turnDroid(Object &droid, bool fromLeft) {
+		const int speed = droid.get(Object::kSpeedX);
+		if (fromLeft ? speed <= 0 : speed >= 0)
+			return;
+		droid.set(Object::kSpeedX, 0);
+		startScript(&droid, fromLeft ? 0x79ca0 : 0x79cb6);
+	}
+
+	void raiseDroid(Object &droid, uint32 script) {
+		droid.set(Object::kSpeedX, 0);
+		droid.set(Object::kSpeedY, -1);
+		droid.setLong(Object::kPathX, 0x79c86);
+		droid.setLong(Object::kPathXRepeat, 0);
+		startScript(&droid, script);
+	}
+
+	void lowerDroid(Object &droid) {
+		droid.set(Object::kSpeedX, 0);
+		droid.set(Object::kSpeedY, 1);
+		droid.setLong(Object::kPathX, 0x79cf2);
+		droid.setLong(Object::kPathXRepeat, 0);
+		startScript(&droid, 0x79ccc);
+	}
+
+	/** Scripts for both directions, in which the droid stops and looks around */
+	void stopDroid(Object &droid, uint32 fromLeft, uint32 fromRight) {
+		const bool goesLeft = droid.get(Object::kSpeedX) < 0;
+		droid.set(Object::kSpeedX, 0);
+		startScript(&droid, goesLeft ? fromRight : fromLeft);
+	}
+
+	/** Go on in the direction of Boris */
+	void followHero(Object &droid, uint32 left, uint32 right) {
+		startScript(&droid, _vm->_objects.hero().get(Object::kX) < droid.get(Object::kX) ? left : right);
+		droid.set(kWait, kDroidTurnTime);
+	}
+
+	bool isHeroNear(const Object &droid) {
+		return _vm->_objects.hero().get(Object::kX) - droid.get(Object::kX) < kScreenWidth;
+	}
+
+	/** Waypoints of the droids. Returns false for other addresses */
+	bool guideDroid(uint32 address, Object &droid) {
+		switch (address) {
+		case 0x78a4a:
+			if (droid.get(Object::kSpeedX) > 0)
+				raiseDroid(droid, 0x79c60);
+			return true;
+		case 0x78a76:
+			turnDroid(droid, true);
+			return true;
+		case 0x78a90:
+			turnDroid(droid, false);
+			return true;
+		case 0x78aaa:
+			if (droid.get(Object::kSpeedX) < 0)
+				lowerDroid(droid);
+			return true;
+		case 0x78ad6:	// In front of the recess
+			if (_vm->testFlag(kFlagDoorOpen) && isHeroNear(droid) && _vm->testFlag(kFlagHidden)) {
+				droid.set(Object::kPathXRepeat, 1);
+				stopDroid(droid, 0x79d0c, 0x79d54);
+			}
+			return true;
+		case 0x78b64:	// In front of the door
+			droid.set(Object::kPathXRepeat, droid.get(Object::kPathXRepeat) - 1);
+			if (droid.get(Object::kPathXRepeat) >= 0)
+				return true;
+			if (_vm->testFlag(kFlagDoorOpen)) {
+				droid.set(kWait, kDroidPauseTime);
+				stopDroid(droid, 0x79de4, 0x79e04);
+			} else {
+				_vm->setFlag(kFlagDoorChecked);
+			}
+			return true;
+		case 0x78bdc:	// At a branch
+			if (_vm->getVar(kVarScreen) != 7 && !isHeroNear(droid)) {
+				droid.set(kWait, kDroidPauseTime);
+				stopDroid(droid, 0x79e94, 0x79eb4);
+			}
+			return true;
+		case 0x78d54:	// The floor of the lizard room is lower
+			if (_vm->testFlag(kFlagLizardFights))
+				turnDroid(droid, true);
+			else
+				droid.set(Object::kY, droid.get(Object::kY) + (droid.get(Object::kSpeedX) < 0 ? -44 : 44));
+			return true;
+		case 0x78ddc:	// In front of the lizard
+			if (!_vm->testFlag(kFlagBehindTail) || _vm->testFlag(kFlagLizardFights) || !_vm->testFlag(kFlagChipThrown)) {
+				turnDroid(droid, true);
+				return true;
+			}
+			raiseDroid(droid, 0x7a084);
+			_vm->setFlag(kFlagDroidLured);
+			_vm->setVarByte(kVarHeroLocked, 0xff);
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	// The fight
+
+	void eatChip() {
+		const uint32 slot = _vm->getVarLong(kVarThrownItem);
+		if (slot) {
+			_vm->setVarLong(kVarThrownItem, 0);
+			_vm->_interface.dropItem(_vm->readLong(slot));
+		}
+		Object *chip = recall(kChipObject);
+		if (chip)
+			chip->set(Object::kFrame, -1);
+	}
+
+	void startFight(Object &droid) {
+		droid.setLong(Object::kUpdate, kHitByLizard);
+		droid.set(Object::kFlags, 0x8002);
+		startScript(recall(kLizardObject), 0x79f74);
+		_vm->setFlag(kFlagLizardFights);
+	}
+
+	/** The animation of the lizard ends when it has bitten */
+	void watchLizard(const Object &droid) {
+		if (!droid.get(Object::kSpeedX))
+			return;
+		if (_vm->validAddress(BackgroundAnimations::kBase, 4))
+			_vm->writeLong(BackgroundAnimations::kBase, 0);
+		_vm->writeLong(kLizardObject, 0);
+	}
+
+	void explode(Object &droid) {
+		droid.setByte(Object::kFlags + 1, 1);
+		droid.setLong(12, 0x7965c);
+		Object *smoke = _vm->_objects.spawn(0x795ca, droid.get(Object::kX) + 24, droid.get(Object::kY));
+		if (smoke)
+			smoke->set(Object::kPathYRepeat, -34);
+	}
+
+	/** The ceiling comes down, so nobody can go back */
+	void caveIn() {
+		enum { kRocks = 8 };
+		_vm->setVarLong(kVarScreens, 0);
+		Object *ledge = _vm->_objects.findByFrame(kFrameLedge);
+		if (ledge) {
+			ledge->setLong(Object::kPathY, 0x7a356);
+			ledge->setLong(Object::kPathYRepeat, 0);
+		}
+		for (int i = 0; i < kRocks; ++i) {
+			const int speed = 6 + _vm->getRandomNumber(3), y = -128 - (int)_vm->getRandomNumber(127);
+			Object *rock = _vm->_objects.spawn(0x795ec, 32 + _vm->getRandomNumber(255), y);
+			if (!rock)
+				return;
+			rock->set(Object::kSpeedY, speed);
+			rock->set(Object::kFrame, rock->get(Object::kFrame) + _vm->getRandomNumber(1));
+		}
+	}
+
+	void shakeScreen(Object &ledge) {
+		const int time = ledge.get(Object::kPathYRepeat) + 1;
+		ledge.set(Object::kPathYRepeat, time);
+		if (time < 8)
+			return;
+		_vm->setVar(kVarScrollX, _vm->getRandomNumber(7));
+		if (time == 24) {
+			ledge.setLong(Object::kUpdate, 0);
+			_vm->setVar(kVarScrollX, 0);
+		}
+	}
+
+	void climbOut() {
+		if (_vm->_interface.hasItem(kBatteryHere)) {
+			_vm->_interface.replaceItem(kBatteryHere, kBattery);
+			_vm->setFlag(kFlagHasBattery);
+		}
+		if (!_vm->_objects.findByFrame(kFrameBattery))
+			_vm->setFlag(kFlagHasBattery);
+		_vm->changeScene(33, _vm->testFlag(kFlagVentUsed) ? 6 : 0);
+	}
+
+public:
+	Scene31(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	void restoreAnimations() override {
+		if (_vm->testFlag(kFlagLizardRoom))
+			_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kLizardAnimations)));
+	}
+
+	void restore() override {
+		if (!isLizardRoom())
+			return;
+		loadLizardSprites();
+		// The way back is blocked
+		if (_vm->testFlag(kFlagLizardFights) || !_vm->testFlag(kFlagLizardRoom))
+			_vm->setVarLong(kVarScreens, 0);
+	}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		switch (address) {
+		// Entrances
+		case 0x78250:
+			forgetChase();
+			enterPassage();
+			callLater(4, kStart);
+			return true;
+		case kStart:
+			_vm->_interface.heroSay(0x8032);
+			return true;
+		case 0x78282:
+			if (obj)
+				fallIntoLizardRoom(*obj);
+			return true;
+		case 0x78828:
+			if (_vm->getVar(kVarHeroX) <= 8)
+				_vm->gameOver(0x8038, kDeath, 59, 92);
+			return true;
+
+		// Ways between the screens
+		case 0x783e4:
+			_vm->_interface.runAction(0);
+			return true;
+		case 0x7842c:
+			_vm->_interface.runAction(1);
+			return true;
+		case 0x784b2:
+			_vm->_interface.runAction(2);
+			return true;
+		case 0x7852c:
+			_vm->_interface.runAction(3);
+			return true;
+		case 0x78538:
+			_vm->_interface.runAction(4);
+			return true;
+		case 0x7863c:
+			_vm->_interface.runAction(6);
+			return true;
+		case 0x78efa:
+			_vm->_interface.runAction(10);
+			return true;
+		case 0x783f0:
+			moveToNextScreen(96, 191);
+			return true;
+		case 0x78648:
+			moveToNextScreen(272, -21);
+			return true;
+		case 0x78406:
+			_vm->queueSpeech(108, 0x790ac);
+			_vm->setVarLong(kVarWaypoints, 0);
+			return true;
+		case 0x7841a:
+			_vm->queueSpeech(109, 0x790b0);
+			return true;
+		case 0x78526:
+			_vm->setVarLong(kVarWaypoints, 0);
+			return true;
+		case 0x78438:
+			if (obj)
+				obj->set(Object::kFrame, 27);
+			takeBranch(_vm->getVar(kVarScreen) == 3 ? 9 : 6, 160, 106);
+			return true;
+		case 0x784be:
+			if (obj)
+				obj->set(Object::kFrame, 171);
+			if (_vm->getVar(kVarScreen) == 9)
+				takeBranch(3, 80, 90);
+			else
+				takeBranch(12, 160, 90);
+			return true;
+		case 0x78c1a:
+			enterLizardRoom();
+			return true;
+		case 0x78cca:
+			leaveLizardRoom();
+			return true;
+		case kDescribeLizard:
+			if (!_vm->testFlag(kFlagLizardSeen)) {
+				_vm->_interface.showText(0x8018);
+				_vm->setFlag(kFlagLizardSeen);
+			}
+			return true;
+
+		// The recess
+		case 0x78544:
+			_vm->queueSpeech(kFlagInRecess, 0x790a8);
+			_vm->setFlag(kFlagHidden);
+			callLater(0, kStayInRecess);
+			return true;
+		case kStayInRecess:
+			_vm->_objects.hero().setLong(Object::kUpdate, kWaitInRecess);
+			return true;
+		case kWaitInRecess:
+			if (obj && isDisturbed()) {
+				leaveHidingPlace(*obj, 0x79a72, kFlagHidden);
+				_vm->setVar(kVarForcedDirection, 16);
+				_vm->setVar(kVarDirection, 16);
+			}
+			return true;
+
+		// The rock
+		case 0x785b8:
+			dropRock();
+			return true;
+		case 0x785ea:
+			if (obj)
+				updateRock(*obj);
+			return true;
+		case 0x7865e:
+			remember(kRockObject, _vm->_objects.lastSpawned());
+			if (_vm->testFlag(kFlagRockGone))
+				removeLastSpawned();
+			return true;
+		case 0x7867a:
+			if (!_vm->testFlag(kFlagRockGone))
+				removeLastSpawned();
+			else if (_vm->testFlag(kFlagDroidCrushed) && _vm->_objects.lastSpawned())
+				_vm->_objects.lastSpawned()->set(Object::kY, 86);
+			return true;
+		case 0x786ae:
+			if (!_vm->testFlag(kFlagDroidCrushed))
+				removeLastSpawned();
+			return true;
+		case 0x789d0:
+			_vm->setFlag(kFlagDroidCrushed);
+			return true;
+
+		// The door
+		case 0x786ca:
+			placeDoor();
+			return true;
+		case 0x78710:
+			moveDoor();
+			return true;
+		case kDoorOpens:
+			_vm->setVarLong(kVarTriggers, kTriggersDoorOpen);
+			return true;
+		case kDoorCloses:
+			_vm->setVarLong(kVarTriggers, kTriggersDoorShut);
+			return true;
+
+		// The droids
+		case 0x7885a: {
+			Object *source = _vm->_objects.lastSpawned();
+			if (source) {
+				source->set(Object::kPathXRepeat, 250);
+				source->set(Object::kPathYRepeat, 3);
+			}
+			return true;
+		}
+		case 0x7886c:
+			if (obj)
+				sendDroids(*obj);
+			return true;
+		case 0x788ba:
+			if (obj)
+				updateDroid(*obj);
+			return true;
+		case 0x78b3e:
+			if (obj)
+				followHero(*obj, 0x79dc0, 0x79dd2);
+			return true;
+		case 0x78bb6:
+			if (obj)
+				followHero(*obj, 0x79e70, 0x79e82);
+			return true;
+
+		// Behind the tail of the lizard
+		case 0x78798: {
+			_vm->setVarByte(kVarSavedBlocked, 0xff);
+			_vm->queueSpeech(110, 0x790b4);
+			_vm->setFlag(kFlagBehindTail);
+			callLater(0, kStayBehindTail);
+			Object *lizard = recall(kLizardObject);
+			if (lizard && !lizard->getLong(Object::kScript))
+				startScript(lizard, 0x79f20);
+			return true;
+		}
+		case kStayBehindTail:
+			_vm->_objects.hero().setLong(Object::kUpdate, kWaitBehindTail);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			return true;
+		case kWaitBehindTail:
+			if (obj && isDisturbed()) {
+				leaveHidingPlace(*obj, 0x7a04e, kFlagBehindTail);
+				_vm->setVarByte(kVarHeroLocked, 0);
+				_vm->setVarByte(kVarSavedBlocked, 0);
+			}
+			return true;
+
+		// The chip
+		case 0x78db0:
+			_vm->setFlag(kFlagChipThrown);
+			return true;
+		case 0x78848:
+			_vm->queueSpeech(111, 0x790b8);
+			return true;
+		case 0x78d7a:
+			if (obj) {
+				remember(kChipObject, obj);
+				const int time = (obj->get(Object::kPathXRepeat) + 1) & 3;
+				obj->set(Object::kPathXRepeat, time);
+				if (!time)
+					obj->set(Object::kSpeedY, obj->get(Object::kSpeedY) + 1);
+			}
+			return true;
+		case 0x78dbe:
+			eatChip();
+			return true;
+
+		// The lizard and the droid
+		case 0x78d92:
+			remember(kLizardObject, _vm->_objects.lastSpawned());
+			return true;
+		case 0x78d9c:
+			startScript(recall(kLizardObject), 0x79f34);
+			return true;
+		case 0x78e40:
+			if (obj)
+				startFight(*obj);
+			return true;
+		case kHitByLizard:
+			if (obj)
+				watchLizard(*obj);
+			return true;
+		case 0x78e74:
+			if (obj) {
+				const int time = obj->get(Object::kPathYRepeat) + 1;
+				obj->set(Object::kPathYRepeat, time);
+				if (time == 19) {
+					obj->set(Object::kPathYRepeat, 0);
+					obj->set(Object::kSpeedX, -1);
+					obj->set(Object::kSpeedY, -1);
+					obj->setLong(Object::kUpdate, kPieceLands);
+				}
+			}
+			return true;
+		case kPieceLands:
+			if (obj) {
+				const int time = (obj->get(Object::kPathYRepeat) + 1) & 7;
+				obj->set(Object::kPathYRepeat, time);
+				if (time)
+					return true;
+				obj->set(Object::kSpeedY, obj->get(Object::kSpeedY) + 1);
+				if (obj->get(Object::kSpeedY) == 2) {
+					obj->set(Object::kSpeedX, 0);
+					obj->set(Object::kSpeedY, 0);
+					obj->setLong(Object::kScript, 0);
+					obj->setLong(Object::kUpdate, 0);
+				}
+			}
+			return true;
+		case 0x78ec4:
+			if (obj)
+				explode(*obj);
+			return true;
+		case 0x7900c:
+			caveIn();
+			return true;
+		case 0x78f7a:
+			if (obj)
+				shakeScreen(*obj);
+			return true;
+		case 0x78fc2:
+			_vm->setVarLong(kVarTriggers, kLizardTriggers);
+			_vm->setVarByte(kVarHeroLocked, 0);
+			_vm->setVarByte(kVarInputBlocked, 0);
+			return true;
+		case 0x79092:
+			if (_vm->testFlag(kFlagHasBattery))
+				removeLastSpawned();
+			return true;
+
+		// Up to the vent
+		case 0x78fd4:
+			if (_vm->testFlag(kFlagLizardFights)) {
+				_vm->setVarByte(kVarHeroOrder, 0xff);
+			} else {
+				_vm->_interface.heroSay(0x802c);
+				_vm->_objects.hero().setLong(Object::kUpdate, kWalkRoutine);
+				_vm->setVarByte(kVarInputBlocked, 0);
+				_vm->setVarByte(kVarOnWaypoints, 0);
+			}
+			return true;
+		case 0x78f06:
+			climbOut();
+			return true;
+		default:
+			return obj && guideDroid(address, *obj);
+		}
+	}
+};
+
 /** The huge ship swallows the car of Boris */
 class Scene55 : public SceneLogic {
 private:
@@ -8977,6 +10053,12 @@ SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 		return new Scene27(vm);
 	case 28:
 		return new Scene28(vm);
+	case 29:
+		return new Scene29(vm);
+	case 30:
+		return new Scene30(vm);
+	case 31:
+		return new Scene31(vm);
 	case 37:
 		return new Scene37(vm);
 	case 40:

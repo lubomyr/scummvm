@@ -130,6 +130,9 @@ void ObjectManager::spawnSceneObjects() {
 		if (!obj)
 			continue;
 		obj->set(Object::kListPos, entry - list);
+		// It is still there when the player comes back to this screen
+		if (obj->hasFlag(Object::kPersistent))
+			_vm->writeWord(entry, num | 0x8000);
 		if (_vm->readLong(entry + 6))
 			_vm->callRoutine(_vm->readLong(entry + 6), obj);
 	}
@@ -168,19 +171,20 @@ void ObjectManager::scroll(int dx, int dy) {
 	const int width = _vm->_scene.headerWord(0x26), height = _vm->_scene.headerWord(0x28);
 	if (width == kScreenWidth)
 		return;
+	const bool wraps = !_vm->getVarByte(kVarNoWrapping);
 
 	for (int i = 1; i < kObjectCount; ++i) {
 		Object &obj = _objects[i];
 		int x = obj.get(Object::kX) + dx, y = obj.get(Object::kY) + dy;
-		if (!obj.hasFlag(Object::kPersistent)) {
+		if (wraps && !obj.hasFlag(Object::kPersistent)) {
 			if (x < 0)
 				x += width;
 			if (x > width)
 				x -= width;
 		}
-		if (y < 0)
+		if (wraps && y < 0)
 			y += height;
-		if (y > height)
+		if (wraps && y > height)
 			y -= height;
 		obj.set(Object::kX, x);
 		obj.set(Object::kY, y);

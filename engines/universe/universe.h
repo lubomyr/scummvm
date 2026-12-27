@@ -47,6 +47,7 @@ enum Variable {
 	kVarInputBlocked = 34,
 	kVarHeroCarried = 43,		// Something else moves the hero
 	kVarPanelTalk = 45,
+	kVarNoWrapping = 50,		// Objects can be far away from the screens
 	kVarActionActive = 51,
 	kVarSavedBlocked = 52,
 	kVarWalkStraight = 58,	// The hero stops at obstacles instead of walking around them
@@ -162,7 +163,6 @@ private:
 	void placeHero();
 	void spawnItems(bool isShown = false);
 	void updateKeys();
-	void changeScreen(int direction);
 	bool plainExit(uint32 address);
 	int screenColumns() const;
 	void scrollObjects(int screenNum, int sign);
@@ -222,6 +222,8 @@ public:
 	void gameOver(int text, uint32 definition, int x, int y);
 	/** Show another part of a large scene. The map is 0 for a normal picture */
 	void showScreen(int num, uint32 map, uint32 objectList, uint32 hotspots);
+	/** Go to a neighbour of the current screen */
+	void changeScreen(int direction);
 	void checkExits(const Common::Point &feet);
 	/** Whether there is an exit to another scene at a position */
 	bool findExit(const Common::Point &pos, Common::Rect &area);

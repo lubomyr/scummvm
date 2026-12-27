@@ -42,6 +42,8 @@ public:
 	virtual void drawBehindObjects() {}
 	/** Load what the scene has changed and saved games do not contain */
 	virtual void restore() {}
+	/** Load the background animations again if they are not those that the scene starts with */
+	virtual void restoreAnimations() {}
 	/** The hero has nothing to do, so the game can be saved */
 	virtual bool isIdle(uint32 heroUpdate) const;
 
