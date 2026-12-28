@@ -51,6 +51,8 @@ struct Target {
 /** The icons at the bottom of the screen, the cursor, the inventory and texts on screen */
 class Interface {
 public:
+	enum { kTextColor = 24 };
+
 	enum {
 		kPanelWidth = 320, kPanelHeight = 224, kPanelTop = 176,
 		kIconsTop = 188	// Things behind the line of text can still be clicked
@@ -203,7 +205,7 @@ public:
 	bool hasItem(uint32 item) const;
 
 	/** Show a text for a time in 1/50 seconds, or until the player clicks */
-	void showText(int num, int frames = -1);
+	void showText(int num, int frames = -1, byte color = kTextColor);
 	void heroSay(int num);
 	void speak(int num, bool tail);
 	/** Somebody who is not an object speaks from this place */

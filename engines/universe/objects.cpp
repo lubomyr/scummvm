@@ -722,7 +722,11 @@ void ObjectManager::drawAndUpdate() {
 		if (!obj.active())
 			continue;
 		draw(obj);
+		// Only set for the routine of the object, the train in scene 24 checks it
+		if (isVisible(obj))
+			obj.set(Object::kFlags, obj.get(Object::kFlags) | Object::kDrawn);
 		update(obj);
+		obj.set(Object::kFlags, obj.get(Object::kFlags) & ~Object::kDrawn);
 	}
 	hero().setLong(Object::kUpdate, _heroUpdate);
 }

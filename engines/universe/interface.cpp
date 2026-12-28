@@ -430,7 +430,7 @@ bool Interface::chooseItem(uint32 routine) {
 	if (!count) {
 		if (!_quietWhenEmpty) {
 			_vm->setVarByte(kVarPanelMode, 0xff);
-			showLine(_vm->_text.capitals(kTextEmpty));
+			showLine(Common::String((const char *)skipPrefix(_vm->_text.get(kTextEmpty))));
 			_vm->setVar(kVarLineDelay, 50);
 		}
 		_quietWhenEmpty = false;
@@ -1335,7 +1335,7 @@ Interface::TextBox Interface::placeText(int num, bool speech) const {
 }
 
 /** Show a text on a darker part of the screen until the player clicks */
-void Interface::showText(int num, int frames) {
+void Interface::showText(int num, int frames, byte color) {
 	if ((num & 0xffff) == 0xffff)
 		return;
 	const TextBox box = placeText(num, false);
@@ -1344,7 +1344,7 @@ void Interface::showText(int num, int frames) {
 
 	memcpy(_savedCanvas, _vm->_canvas, sizeof(_savedCanvas));
 	canvas.darken(area);
-	_vm->_text.print(canvas, box.text, Common::Rect(area.left + 8, area.top + 8, area.right + 8, area.bottom + 8), (box.width - 2) * 8, 24);
+	_vm->_text.print(canvas, box.text, Common::Rect(area.left + 8, area.top + 8, area.right + 8, area.bottom + 8), (box.width - 2) * 8, color);
 	if (frames < 0)
 		_vm->waitForClick();
 	else
@@ -1731,7 +1731,7 @@ void Interface::talk(int num, bool faces, bool heroOnRight) {
 void Interface::enterCode(uint32 code, int action) {
 	enum {
 		kWidth = 48, kHeight = 80, kPlanes = 6, kKeySize = 16, kKeyRows = 4, kKeyColumns = 3,
-		kDigits = 5, kTextColor = 24, kTextWidth = 32, kPauseFrames = 40
+		kDigits = 5, kTextWidth = 32, kPauseFrames = 40
 	};
 	static const char keys[] = "123456789\nx0";	// Enter and cancel are next to the 0
 	static const byte errorText[] = "Error", okayText[] = "Okay";

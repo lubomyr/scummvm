@@ -45,7 +45,7 @@ struct Object {
 	};
 
 	enum Flag {
-		kHidden = 0x0100, kBehindFar = 0x0800, kIsHero = 0x1000, kPersistent = 0x2000,
+		kHidden = 0x0100, kDrawn = 0x0400, kBehindFar = 0x0800, kIsHero = 0x1000, kPersistent = 0x2000,
 		kLeavesTrail = 0x4000, kOnTop = 0x8000,
 		kFirst = 0x0002, kObstacle = 0x0004, kObstacleHalf = 0x0008, kObstacleQuarter = 0x0010, kOpaque = 0x0020, kSilhouette = 0x0040, kShadow = 0x0080
 	};

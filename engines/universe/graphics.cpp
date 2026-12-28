@@ -100,7 +100,7 @@ bool SpriteBank::append(const ByteArray &data, uint keep) {
 							for (uint i = 0; i < planes.size(); ++i)
 								color |= ((data[pos + i * planeSize + y * widthBytes + (x >> 3)] >> (7 - (x & 7))) & 1) << planes[i];
 							if (color)
-								color |= forcedPlanes;
+								color |= forcedPlanes & ~planeMask;
 						}
 						frame.pixels[y * frame.width + x] = color ? color : (byte)kTransparent;
 					}

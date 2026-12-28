@@ -5438,7 +5438,9 @@ private:
 		kShowText = 0x7817a, kSpawnPacker = 0x78570,
 		kCarFalls = 0x78376, kCarLeaves = 0x783a8,
 		kComes = 0x786c4, kPushed = 0x786f0, kFlies = 0x786fe, kTurnsBack = 0x78750, kAttacks = 0x78782,
-		kThrownOff = 0x789a0, kFallsDown = 0x789e0, kHitFades = 0x78b44
+		kThrownOff = 0x789a0, kFallsDown = 0x789e0, kHitFades = 0x78b44,
+
+		kRoadTextColor = 17	// The usual one is brown here
 	};
 
 	ByteArray _sky, _road;
@@ -5847,6 +5849,7 @@ private:
 		_vm->setVarLong(kVarObjectList, 0x78d0a);
 		_vm->_objects.spawnSceneObjects();
 		_vm->setVar(kVarShotDelay, 0);
+		_vm->mouseMovement(Common::Point(kCenterX, kCenterY));
 		_vm->writeWord(kLeft, kPackers);
 		_vm->setVar(kVarDelay, 3);
 		_vm->setVarLong(kVarDelayedCall, kShowText);
@@ -5876,7 +5879,7 @@ public:
 			enter();
 			return true;
 		case kShowText:
-			_vm->_interface.showText(0x8000);
+			_vm->_interface.showText(0x8000, -1, kRoadTextColor);
 			_vm->mouseMovement(Common::Point(kCenterX, kCenterY));
 			return true;
 
