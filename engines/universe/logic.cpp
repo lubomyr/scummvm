@@ -3115,7 +3115,7 @@ private:
 		const int left = (int16)_vm->readWord(kChatterCount) - 1;
 		_vm->writeWord(kChatterCount, left);
 		if (left < 0) {
-			_vm->_music.stop();
+			_vm->_music.fadeOut();
 			_vm->_interface.setSpeaker(Common::Point(200, 150), 40);
 			_vm->_interface.talk(_vm->getVar(kVarDialogPos));
 			return;
@@ -3819,7 +3819,7 @@ private:
 			objects.push_back(*_vm->_objects.get(i));
 
 		_watching = true;
-		_vm->_music.stop();
+		_vm->_music.fadeOut();
 		_vm->setVarByte(kVarCursorHidden, 0xff);
 		if (animated)
 			_vm->writeLong(BackgroundAnimations::kBase, 0);
@@ -3834,6 +3834,7 @@ private:
 
 		_vm->skipFrame();
 		_vm->playMusic(kShipTune);
+		_vm->fadeIn();
 		_vm->_interface.showText(kText);
 		_vm->_interface.showText(kText + 1);
 		for (int i = 0; i < kFrames && !_vm->interrupted(); ++i) {
@@ -3841,6 +3842,7 @@ private:
 			_vm->waitFrames(2);
 		}
 		_vm->waitFrames(20);
+		_vm->_music.fadeOut();
 
 		for (int i = 0; i < ObjectManager::kObjectCount; ++i)
 			*_vm->_objects.get(i) = objects[i];
@@ -3853,6 +3855,8 @@ private:
 		_vm->setVarByte(kVarInputBlocked, 0);
 		_vm->setVarByte(kVarHeroLocked, 0);
 		_vm->playMusic(kBayTune);
+		_vm->skipFrame();
+		_vm->fadeIn();
 	}
 
 	bool enter(uint32 address) {
@@ -8946,6 +8950,7 @@ private:
 		hero.setLong(Object::kScript, 0);
 
 		_vm->skipFrame();
+		_vm->fadeIn();
 		_vm->_interface.showText(kTextVision);
 		for (int i = 0; i < kVisionFrames && !_vm->interrupted(); ++i) {
 			_vm->skipFrame();
@@ -8960,6 +8965,8 @@ private:
 		_vm->setVarLong(kVarAnimations, list);
 		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(_vm->_scene.headerLong(0)), _vm->screenFormat());
 		_vm->setVarByte(kVarCursorHidden, 0);
+		_vm->skipFrame();
+		_vm->fadeIn();
 		_vm->setVarByte(kVarInputBlocked, 0xff);
 		_vm->playMusic(kSquareMusic);
 	}

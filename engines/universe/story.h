@@ -55,7 +55,6 @@ private:
 	Star _stars[kStars];
 	Common::Array<uint32> _starPixels[2];
 	int _starList;
-	int _volume, _targetVolume;
 	bool _skipped;
 	bool _closing;
 
@@ -73,7 +72,6 @@ private:
 	bool wait(int frames);
 	/** The player may click to go on earlier */
 	void waitForReader();
-	void startMusic(int volume);
 	void close();
 
 	bool setPicture(const ByteArray &picture, int planeCount);

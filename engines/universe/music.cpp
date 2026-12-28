@@ -23,6 +23,7 @@
 #include "audio/mods/protracker.h"
 #include "common/debug.h"
 #include "common/endian.h"
+#include "common/mutex.h"
 #include "common/textconsole.h"
 #include "universe/music.h"
 
@@ -119,10 +120,38 @@ bool NoisePackerModule::loadTune(const ByteArray &data, int start, int loop) {
 }
 
 class NoisePackerStream : public Modules::ProtrackerStream {
+private:
+	const int _stepSize;	// Samples until the volume changes again
+	int _stepLeft;
+	int _volume, _targetVolume;
+
 public:
-	NoisePackerStream(NoisePackerModule *module, int rate) : ProtrackerStream(rate, true) {
+	enum { kFullVolume = 64, kVolumeStep = 2, kStepsPerSecond = 50, kChannels = 2 };
+
+	NoisePackerStream(NoisePackerModule *module, int rate) : ProtrackerStream(rate, true),
+			_stepSize(rate / kStepsPerSecond * kChannels), _stepLeft(_stepSize), _volume(0), _targetVolume(kFullVolume) {
 		_module = module;
 		startPaula();
+	}
+
+	void fadeTo(int volume, bool atOnce) {
+		_targetVolume = volume;
+		if (atOnce)
+			_volume = volume;
+	}
+
+	int readBuffer(int16 *buffer, const int numSamples) override {
+		const int result = ProtrackerStream::readBuffer(buffer, numSamples);
+		if (_volume == kFullVolume && _targetVolume == kFullVolume)
+			return result;
+		for (int i = 0; i < result; ++i) {
+			buffer[i] = buffer[i] * _volume / kFullVolume;
+			if (--_stepLeft <= 0) {
+				_stepLeft = _stepSize;
+				_volume += CLIP<int>(_targetVolume - _volume, -kVolumeStep, kVolumeStep);
+			}
+		}
+		return result;
 	}
 };
 
@@ -140,8 +169,10 @@ bool Music::playFile(const Executable &exe, const Common::String &name, int tune
 	const uint32 kStartTable = 0xbd52, kLoopTable = 0xbd9e, kTableSize = 76;
 	if (tune < 0 || tune >= (int)kTableSize || name.empty())
 		return false;
-	if (tune == _tune && name == _fileName && _mixer->isSoundHandleActive(_handle))
+	if (tune == _tune && name == _fileName && _mixer->isSoundHandleActive(_handle)) {
+		fadeIn();
 		return true;
+	}
 	stop();
 	_fileName = name;
 
@@ -156,13 +187,25 @@ bool Music::playFile(const Executable &exe, const Common::String &name, int tune
 		delete module;
 		return false;
 	}
-	_mixer->playStream(Audio::Mixer::kMusicSoundType, &_handle, new NoisePackerStream(module, _mixer->getOutputRate()));
+	_stream = new NoisePackerStream(module, _mixer->getOutputRate());
+	_mixer->playStream(Audio::Mixer::kMusicSoundType, &_handle, _stream);
 	_tune = tune;
 	return true;
 }
 
+void Music::fadeTo(int volume, bool atOnce) {
+	Common::StackLock lock(_mixer->mutex());
+	if (_stream && _mixer->isSoundHandleActive(_handle))
+		_stream->fadeTo(volume, atOnce);
+}
+
+void Music::fadeIn(bool atOnce) {
+	fadeTo(NoisePackerStream::kFullVolume, atOnce);
+}
+
 void Music::stop() {
 	_mixer->stopHandle(_handle);
+	_stream = nullptr;
 	_tune = -1;
 }
 

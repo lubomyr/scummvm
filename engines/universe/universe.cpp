@@ -56,6 +56,7 @@ static const Common::KeyCode kKeyCodes[] = {
 UniverseEngine::UniverseEngine(OSystem *syst, const ADGameDescription *gameDesc) : Engine(syst),
 	_gameDescription(gameDesc), _randomSource("Universe"), _logic(nullptr), _sceneNum(0), _nextScene(0), _waiting(0),
 	_loadStream(nullptr), _loadScene(0), _loadVersion(0), _wearsSuit(false), _gameFrameEnd(0), _gameOver(), _won(false), _finished(false),
+	_brightness(kFullBrightness), _isVanishing(false),
 	_leftClick(false), _rightClick(false),
 	_objects(this), _music(_mixer), _walker(this), _text(_exe), _interface(this), _terminal(this) {
 	memset(_vars, 0, sizeof(_vars));
@@ -410,11 +411,6 @@ bool UniverseEngine::loadScene(int num) {
 
 	_interface.setCursor(1);
 
-	const uint32 kSceneTunes = 0xf1d4;
-	const int16 tune = getVar(kVarMusicOverride) ? getVar(kVarMusicOverride) : (int16)_exe.word(kSceneTunes + (num - 1) * 2);
-	if (tune >= 0)
-		playMusic(tune);
-
 	debugC(1, kDebugScript, "Loaded scene %d", num);
 	return true;
 }
@@ -463,7 +459,9 @@ void UniverseEngine::showGameOver() {
 	const int scene = _sceneNum, entrance = getVar(kVarEntrance), text = _gameOver.text;
 	_nextScene = 0;
 
+	fadeOut();
 	_music.stop();
+	_brightness = kFullBrightness;
 	setVar(kVarInvisible, 0);
 	setVar(kVarScrollX, 0);
 	setVarLong(kVarMode, 0);
@@ -487,6 +485,7 @@ void UniverseEngine::showGameOver() {
 	}
 	setVar(kVarEntrance, 0);
 	if (!shouldQuit() && loadScene(picture)) {
+		playSceneMusic();
 		drawObjects();
 		waitForClick(250);
 	}
@@ -498,6 +497,7 @@ void UniverseEngine::showGameOver() {
 		return;
 	setVar(kVarEntrance, entrance);
 	loadScene(scene);
+	playSceneMusic();
 }
 
 void UniverseEngine::showScreen(int num, uint32 map, uint32 objectList, uint32 hotspots) {
@@ -736,6 +736,60 @@ void UniverseEngine::drawObjects() {
 	_objects.drawAndUpdate();
 }
 
+/** The original counts every part of the colors up or down, so dark ones are reached first */
+void UniverseEngine::darkenScreen() {
+	for (int y = 0; y < _screen.h; ++y) {
+		for (int x = 0; x < _screen.w; ++x) {
+			byte rgb[3];
+			_screen.format.colorToRGB(_screen.getPixel(x, y), rgb[0], rgb[1], rgb[2]);
+			for (int i = 0; i < 3; ++i) {
+				const int part = rgb[i] >> 4;
+				rgb[i] = (_isVanishing ? MAX(part + _brightness - kFullBrightness, 0) : MIN<int>(part, _brightness)) * 17;
+			}
+			_screen.setPixel(x, y, _screen.format.RGBToColor(rgb[0], rgb[1], rgb[2]));
+		}
+	}
+}
+
+void UniverseEngine::fade(int from, int to) {
+	enum { kStepTime = 3 };
+	const int step = from < to ? 1 : -1;
+	_isVanishing = step < 0;
+	_brightness = from;
+	while (_brightness != to && !interrupted()) {
+		_brightness += step;
+		waitFrames(kStepTime);
+	}
+	_brightness = to;
+}
+
+void UniverseEngine::fadeOut() {
+	_music.fadeOut();
+	fade(kFullBrightness, 0);
+}
+
+void UniverseEngine::fadeIn() {
+	fade(0, kFullBrightness);
+}
+
+/** Show a scene after it was loaded */
+void UniverseEngine::openScene() {
+	drawObjects();
+	fadeIn();
+	playSceneMusic();
+	describeScene();
+}
+
+void UniverseEngine::playSceneMusic() {
+	const uint32 kSceneTunes = 0xf1d4;
+	const int16 tune = getVar(kVarMusicOverride) ? getVar(kVarMusicOverride)
+		: (int16)_exe.word(kSceneTunes + getVar(kVarSceneIndex) * 2);
+	if (tune >= 0)
+		playMusic(tune);
+	else
+		_music.fadeIn();
+}
+
 /** Show the canvas with the panel over it */
 void UniverseEngine::present() {
 	const int shift = getVar(kVarScrollX) & 15;
@@ -751,6 +805,8 @@ void UniverseEngine::present() {
 	_interface.drawCounter(_screen);
 	_interface.drawPanel(_screen);
 	_interface.refreshCursor(false);
+	if (isDark())
+		darkenScreen();
 	g_system->copyRectToScreen(_screen.getPixels(), _screen.pitch, 0, 0, _screen.w, _screen.h);
 	g_system->updateScreen();
 }
@@ -777,7 +833,6 @@ void UniverseEngine::describeScene() {
 	if ((getVar(kVarSceneText) & 0xffff) == 0xffff || (getVarByte(pos) & bit))
 		return;
 	setVarByte(pos, getVarByte(pos) | bit);
-	drawObjects();
 	_interface.showText(getVar(kVarSceneText));
 }
 
@@ -812,7 +867,8 @@ void UniverseEngine::waitFrames(int frames) {
 	while (!shouldQuit() && !_loadStream && g_system->getMillis() < end) {
 		pollEvents();
 		present();
-		g_system->delayMillis(20);
+		const uint32 now = g_system->getMillis();
+		g_system->delayMillis(now < end ? MIN<uint32>(end - now, 20) : 0);
 	}
 	--_waiting;
 	clearInput();
@@ -933,7 +989,7 @@ Common::Error UniverseEngine::run() {
 	if ((slot < 0 || loadGameState(slot).getCode() != Common::kNoError) && !loadScene(first) && !loadScene(kFirstScene))
 		return Common::kReadingFailed;
 	if (!_loadStream)
-		describeScene();
+		openScene();
 
 	// Always at the speed of the original, not at the refresh rate of the monitor
 	Graphics::FrameLimiter limiter(g_system, kRefreshRate, false);
@@ -952,12 +1008,13 @@ Common::Error UniverseEngine::run() {
 
 		if (_nextScene) {
 			const int previous = _sceneNum;
+			fadeOut();
 			if (!loadScene(_nextScene)) {
 				warning("Scene %d is not available", _nextScene);
 				loadScene(previous);
 			}
 			_nextScene = 0;
-			describeScene();
+			openScene();
 		}
 
 		const int refreshes = kRefreshRate / kFrameRate + (_logic->isSlow() ? 1 : 0);

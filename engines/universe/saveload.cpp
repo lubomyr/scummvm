@@ -208,6 +208,7 @@ void UniverseEngine::applyLoadedGame() {
 	_loadStream = nullptr;
 	_nextScene = 0;
 	_gameOver.active = false;
+	_brightness = kFullBrightness;
 	_won = false;
 	clearInput();
 

@@ -157,6 +157,9 @@ private:
 	} _gameOver;
 	bool _won;
 	bool _finished;
+	enum { kFullBrightness = 16 };
+	int _brightness;
+	bool _isVanishing;
 	Common::Point _mouse;
 	bool _leftClick, _rightClick;
 
@@ -183,6 +186,10 @@ private:
 	int neighbourScene(int step) const;
 	void showGameOver();
 	void showEnding();
+	void fade(int from, int to);
+	void darkenScreen();
+	void openScene();
+	void playSceneMusic();
 	void showEpilogue();
 	void initCar();
 	void describeScene();
@@ -229,6 +236,10 @@ public:
 	/** The Emperor is defeated. Shows the ending after this frame */
 	void winGame() { _won = true; }
 	/** The last scene is over. Shows the epilogue after this frame */
+	/** The picture and the music vanish slowly, or the picture comes back */
+	void fadeOut();
+	void fadeIn();
+	bool isDark() const { return _brightness != kFullBrightness; }
 	void finishGame() { _finished = true; }
 	/** Show another part of a large scene. The map is 0 for a normal picture */
 	void showScreen(int num, uint32 map, uint32 objectList, uint32 hotspots);

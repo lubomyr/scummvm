@@ -254,7 +254,7 @@ void Interface::flashCursor(int num) {
 
 /** The colors of the cursor depend on the part of the screen it is on */
 void Interface::refreshCursor(bool force) {
-	const bool hidden = _vm->getVarByte(kVarCursorHidden) != 0;
+	const bool hidden = _vm->getVarByte(kVarCursorHidden) != 0 || _vm->isDark();
 	if (hidden != _cursorHidden) {
 		_cursorHidden = hidden;
 		CursorMan.showMouse(!hidden);

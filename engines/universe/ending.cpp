@@ -34,6 +34,8 @@ void UniverseEngine::showEnding() {
 	enum { kPlanes = 5, kColors = 32, kFrameTime = 6, kMusic = 71, kLastScene = 57 };
 	_won = false;
 	_nextScene = 0;
+	fadeOut();
+	_brightness = kFullBrightness;
 	setVar(kVarInvisible, 0);
 	setVar(kVarScrollX, 0);
 	setVarByte(kVarCursorHidden, 0xff);
@@ -63,7 +65,9 @@ void UniverseEngine::showEnding() {
 void UniverseEngine::showEpilogue() {
 	_finished = false;
 	_nextScene = 0;
+	fadeOut();
 	_music.stop();
+	_brightness = kFullBrightness;
 	setVarByte(kVarCursorHidden, 0xff);
 	Common::ScopedPtr<Story> story(new Story(this));
 	story->showEpilogue(_gameDescription->language);

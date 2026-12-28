@@ -19,7 +19,6 @@
  *
  */
 
-#include "audio/mixer.h"
 #include "common/endian.h"
 #include "common/textconsole.h"
 #include "universe/story.h"
@@ -52,13 +51,12 @@ enum {
 	kTravelStarsAnimation = 285738,
 
 	kMusicTune = 71,
-	kFrameTime = 6,
-	kFullVolume = 63
+	kFrameTime = 6
 };
 
 static const char *const kMusicFile = "TITLE.NP";
 
-Story::Story(UniverseEngine *vm) : _vm(vm), _last(0), _lastBook(1), _starList(0), _volume(0), _targetVolume(0),
+Story::Story(UniverseEngine *vm) : _vm(vm), _last(0), _lastBook(1), _starList(0),
 	_skipped(false), _closing(false) {
 	memset(_colors, 0, sizeof(_colors));
 	memset(_bookColors, 0, sizeof(_bookColors));
@@ -114,30 +112,18 @@ void Story::getColors(const ByteArray &data, uint32 pos, uint16 *colors) const {
 }
 
 bool Story::wait(int frames) {
-	enum { kVolumeStep = 2 };
 	while (frames-- > 0 && !_skipped) {
-		if (_volume != _targetVolume) {
-			_volume += CLIP<int>(_targetVolume - _volume, -kVolumeStep, kVolumeStep);
-			_vm->_music.setVolume(_volume * Audio::Mixer::kMaxChannelVolume / kFullVolume);
-		}
 		const bool goesOn = _vm->showGameFrame();
 		_skipped = _closing ? _vm->interrupted() : !goesOn;
 	}
 	return !_skipped;
 }
 
-void Story::startMusic(int volume) {
-	_vm->_music.playFile(_vm->executable(), kMusicFile, kMusicTune);
-	_volume = volume;
-	_targetVolume = kFullVolume;
-	_vm->_music.setVolume(_volume * Audio::Mixer::kMaxChannelVolume / kFullVolume);
-}
-
 /** Also after the player has left the story */
 void Story::close() {
 	_closing = true;
 	_skipped = _vm->interrupted();
-	_targetVolume = 0;
+	_vm->_music.fadeOut();
 	fadeOut();
 	_vm->_music.stop();
 }
@@ -380,7 +366,8 @@ void Story::showIntro(Common::Language language) {
 
 	getColors(picture, PlaneAnimation::kPictureSize, _colors);
 	applyColors();
-	startMusic(kFullVolume);
+	_vm->_music.playFile(_vm->executable(), kMusicFile, kMusicTune);
+	_vm->_music.fadeIn(true);
 	wait(kPause);
 	play(changes, 0, PlaneAnimation::kPlanes);
 	// The original asks for the language here
@@ -416,7 +403,7 @@ void Story::showEpilogue(Common::Language language) {
 	// Boris is back in the machine of his uncle
 	getColors(machine, kBookPlanes * PlaneAnimation::kPlaneSize, _colors);
 	applyColors();
-	startMusic(0);
+	_vm->_music.playFile(_vm->executable(), kMusicFile, kMusicTune);
 	play(_data, kMachineAnimation, kBookPlanes);
 	wait(kPause);
 	uint16 colors[kColors];
@@ -457,7 +444,7 @@ void Story::showEpilogue(Common::Language language) {
 		play(_data, kCreditsAnimation, kBookPlanes);
 		scrollText(kMoreCredits, false);
 		// The original stops here
-		_targetVolume = 0;
+		_vm->_music.fadeOut();
 		while (wait(1) && !_vm->clicked() && !_vm->rightClicked()) {
 		}
 	}
