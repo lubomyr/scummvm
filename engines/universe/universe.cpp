@@ -867,6 +867,14 @@ void UniverseEngine::pollEvents() {
 	while (g_system->getEventManager()->pollEvent(event)) {
 		switch (event.type) {
 		case Common::EVENT_KEYDOWN:
+			if (event.kbd.keycode == Common::KEYCODE_F5) {
+				// Some desktops keep the usual Ctrl+F5 for themselves
+				if (!event.kbdRepeat && !isPaused())
+					openMainMenuDialog();
+				memset(_keys, 0, sizeof(_keys));
+				clearInput();
+				break;
+			}
 			handleKey(event.kbd);
 			// fall through
 		case Common::EVENT_KEYUP:

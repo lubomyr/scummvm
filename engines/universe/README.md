@@ -12,7 +12,7 @@ It needs the original game files and is licensed under the GPLv3 or later, like 
 
 - Click to walk, click twice to run. The arrow keys walk too.
 - Right click (or Space, or Return) opens the panel with the actions and the inventory. Choose an action, then a thing in the scene. Right click again goes back.
-- Games are saved and loaded in the ScummVM menu (Ctrl+F5 or the disk icon of the panel), but not while something is happening, such as a speech or an open terminal.
+- Games are saved and loaded in the ScummVM menu (F5, Ctrl+F5 or the disk icon of the panel), but not while something is happening, such as a speech or an open terminal.
 - Page Up and Page Down switch between scenes. In the debugger console: `scene <number> [entrance]`, `music <number>`, `objects`.
 - The disk icon opens the ScummVM menu.
 - `--boot-param=<number>` starts in a scene. `--boot-param=0` saves a picture of every scene to the current folder and quits.
