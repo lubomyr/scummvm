@@ -57,7 +57,7 @@ UniverseEngine::UniverseEngine(OSystem *syst, const ADGameDescription *gameDesc)
 	_gameDescription(gameDesc), _randomSource("Universe"), _logic(nullptr), _sceneNum(0), _nextScene(0), _waiting(0),
 	_loadStream(nullptr), _loadScene(0), _loadVersion(0), _wearsSuit(false), _gameFrameEnd(0), _gameOver(), _won(false), _finished(false),
 	_brightness(kFullBrightness), _isVanishing(false),
-	_leftClick(false), _rightClick(false),
+	_leftClick(false), _rightClick(false), _escapePressed(false),
 	_objects(this), _music(_mixer), _walker(this), _text(_exe), _interface(this), _terminal(this) {
 	memset(_vars, 0, sizeof(_vars));
 	memset(_canvas, 0, sizeof(_canvas));
@@ -884,7 +884,7 @@ bool UniverseEngine::showGameFrame() {
 		g_system->delayMillis(2);
 	} while (!interrupted() && g_system->getMillis() < _gameFrameEnd);
 	--_waiting;
-	return !interrupted() && !_nextScene && !keyDown(kKeyQuit) && !keyDown(kKeyEscape);
+	return !interrupted() && !_nextScene && !keyDown(kKeyQuit) && !keyDown(kKeyEscape) && !_escapePressed;
 }
 
 bool UniverseEngine::waitForClick(int frames) {
@@ -932,6 +932,9 @@ void UniverseEngine::pollEvents() {
 				clearInput();
 				break;
 			}
+			// Phones release a key at once, so that keyDown() misses it
+			if (event.kbd.keycode == Common::KEYCODE_ESCAPE)
+				_escapePressed = true;
 			handleKey(event.kbd);
 			// fall through
 		case Common::EVENT_KEYUP:

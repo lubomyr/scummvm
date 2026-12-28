@@ -161,7 +161,7 @@ private:
 	int _brightness;
 	bool _isVanishing;
 	Common::Point _mouse;
-	bool _leftClick, _rightClick;
+	bool _leftClick, _rightClick, _escapePressed;
 
 	bool _keys[kKeyCount];
 
@@ -274,7 +274,7 @@ public:
 	bool isLeaving() const { return _nextScene != 0; }
 	/** Stop waiting, as the program ends or a game was loaded */
 	bool interrupted() const { return shouldQuit() || _loadStream; }
-	void clearInput() { _leftClick = _rightClick = false; }
+	void clearInput() { _leftClick = _rightClick = _escapePressed = false; }
 	/** Wait while the picture stands still. The time is in 1/50 seconds */
 	void waitFrames(int frames);
 	/** Show the picture of a game in the game for 1/50 seconds. Returns false if the player leaves the game */
