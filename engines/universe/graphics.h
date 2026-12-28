@@ -74,6 +74,24 @@ public:
 	uint32 get(int line, byte color) const { return _colors[line][color & (kColorCount - 1)]; }
 };
 
+/** An animation of a whole picture. It contains what changes in the bit planes, column by column */
+class PlaneAnimation {
+private:
+	const ByteArray &_data;
+	uint32 _pos;
+	int _frameCount;
+
+public:
+	enum { kPlanes = 6, kPlaneSize = kScreenWidth / 8 * kScreenHeight, kPictureSize = kPlanes * kPlaneSize };
+
+	PlaneAnimation(const ByteArray &data, uint32 pos = 0);
+	int frameCount() const { return _frameCount; }
+	/** The original draws into two pictures in turn, so the changes are for the one before the last */
+	void drawFrame(ByteArray &planes);
+	/** Combine the bit planes to color numbers */
+	static void convert(const ByteArray &planes, int planeCount, byte *pixels);
+};
+
 /** Small moving parts of a background, like monitors. Scenes change the list, so it stays as the original has it in memory */
 class BackgroundAnimations {
 private:

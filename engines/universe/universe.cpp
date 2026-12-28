@@ -30,6 +30,7 @@
 #include "image/bmp.h"
 #include "universe/console.h"
 #include "universe/detection.h"
+#include "universe/story.h"
 #include "universe/universe.h"
 
 namespace Universe {
@@ -54,7 +55,7 @@ static const Common::KeyCode kKeyCodes[] = {
 
 UniverseEngine::UniverseEngine(OSystem *syst, const ADGameDescription *gameDesc) : Engine(syst),
 	_gameDescription(gameDesc), _randomSource("Universe"), _logic(nullptr), _sceneNum(0), _nextScene(0), _waiting(0),
-	_loadStream(nullptr), _loadScene(0), _loadVersion(0), _wearsSuit(false), _gameFrameEnd(0), _gameOver(), _won(false),
+	_loadStream(nullptr), _loadScene(0), _loadVersion(0), _wearsSuit(false), _gameFrameEnd(0), _gameOver(), _won(false), _finished(false),
 	_leftClick(false), _rightClick(false),
 	_objects(this), _music(_mixer), _walker(this), _text(_exe), _interface(this), _terminal(this) {
 	memset(_vars, 0, sizeof(_vars));
@@ -923,6 +924,12 @@ Common::Error UniverseEngine::run() {
 		return Common::kNoError;
 	}
 	const int slot = ConfMan.hasKey("save_slot") ? ConfMan.getInt("save_slot") : -1;
+	if (slot < 0 && !ConfMan.hasKey("boot_param")) {
+		Common::ScopedPtr<Story> story(new Story(this));
+		setVarByte(kVarCursorHidden, 0xff);
+		story->showIntro(_gameDescription->language);
+		setVarByte(kVarCursorHidden, 0);
+	}
 	if ((slot < 0 || loadGameState(slot).getCode() != Common::kNoError) && !loadScene(first) && !loadScene(kFirstScene))
 		return Common::kReadingFailed;
 	if (!_loadStream)
@@ -938,6 +945,8 @@ Common::Error UniverseEngine::run() {
 			showGameOver();
 		if (_won)
 			showEnding();
+		if (_finished)
+			showEpilogue();
 		if (_loadStream)
 			applyLoadedGame();
 

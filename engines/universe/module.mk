@@ -13,6 +13,7 @@ MODULE_OBJS = \
 	resource.o \
 	saveload.o \
 	starmap.o \
+	story.o \
 	terminal.o \
 	text.o \
 	universe.o \

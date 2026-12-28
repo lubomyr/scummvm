@@ -65,10 +65,14 @@ private:
 public:
 	TextManager(const Executable &exe) : _exe(exe), _language(0) {}
 
+	/** Number of a language in the files */
+	static int languageNumber(Common::Language language);
 	bool load(Common::Language language);
 	void loadScene(const SceneData &scene);
 	bool sync(Common::Serializer &s);
 
+	/** Width of a line in pixels */
+	int lineWidth(const byte *text) const;
 	/** Text with its terminator, or an empty text if the number is not valid */
 	const byte *get(int num) const;
 	const byte *itemDescription(int item) const;

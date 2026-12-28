@@ -42,6 +42,8 @@ public:
 
 	bool play(const Executable &exe, int sceneNum, int tune);
 	bool playFile(const Executable &exe, const Common::String &name, int tune);
+	/** From 0 to the maximum of the mixer, until another tune starts */
+	void setVolume(byte volume) { _mixer->setChannelVolume(_handle, volume); }
 	void stop();
 	int current() const { return _tune; }
 	const Common::String &fileName() const { return _fileName; }

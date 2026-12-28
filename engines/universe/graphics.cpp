@@ -357,4 +357,61 @@ bool Background::loadPicture(const SceneData &scene, uint32 pos) {
 	return true;
 }
 
+PlaneAnimation::PlaneAnimation(const ByteArray &data, uint32 pos) : _data(data), _pos(pos + 6), _frameCount(0) {
+	if (_pos <= data.size() && READ_BE_UINT32(&data[pos]) == MKTAG('S', 'T', 'R', 'P'))
+		_frameCount = READ_BE_UINT16(&data[pos + 4]) + 2;
+	else
+		warning("An animation is missing");
+}
+
+void PlaneAnimation::drawFrame(ByteArray &planes) {
+	enum { kColumns = kScreenWidth / 8, kEmptyFrame = 32 };
+	const uint32 start = (_pos + 1) & ~1;
+	if (start + kPlanes * 4 > _data.size())
+		return;
+
+	bool changed = false;
+	for (int plane = 0; plane < kPlanes; ++plane) {
+		const uint32 offset = READ_BE_UINT32(&_data[start + plane * 4]);
+		if (!offset)
+			continue;
+		changed = true;
+		uint32 src = start + offset;
+		for (int column = 0; column < kColumns; ++column) {
+			int y = 0;
+			// Reading after the end gives nothing
+			#define NEXT_BYTE() (src < _data.size() ? _data[src++] : 0)
+			for (int left = NEXT_BYTE(); left > 0; --left) {
+				const byte code = NEXT_BYTE();
+				if (code && !(code & 0x80)) {
+					y += code;
+					continue;
+				}
+				const int length = code ? code & 0x7f : NEXT_BYTE();
+				byte value = code ? 0 : NEXT_BYTE();
+				for (int i = 0; i < length; ++i, ++y) {
+					if (code)
+						value = NEXT_BYTE();
+					if (y < kScreenHeight)
+						planes[plane * kPlaneSize + y * kColumns + column] = value;
+				}
+			}
+			#undef NEXT_BYTE
+		}
+		_pos = src;
+	}
+	if (!changed)
+		_pos = start + kEmptyFrame;
+}
+
+void PlaneAnimation::convert(const ByteArray &planes, int planeCount, byte *pixels) {
+	for (int i = 0; i < kScreenWidth * kScreenHeight; ++i) {
+		pixels[i] = 0;
+		for (int plane = 0; plane < planeCount; ++plane) {
+			if (planes[plane * kPlaneSize + (i >> 3)] & (0x80 >> (i & 7)))
+				pixels[i] |= 1 << plane;
+		}
+	}
+}
+
 } // End of namespace Universe

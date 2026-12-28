@@ -56,15 +56,18 @@ static const byte *textAt(const ByteArray &data, uint num) {
 	return pos + sizeof(kNoText) <= data.size() ? &data[pos] : kNoText;
 }
 
-bool TextManager::load(Common::Language language) {
+int TextManager::languageNumber(Common::Language language) {
 	// In the order of the files
 	static const Common::Language kOrder[kLanguages] = { Common::EN_ANY, Common::FR_FRA, Common::DE_DEU, Common::IT_ITA };
-	_language = 0;
 	for (int i = 0; i < kLanguages; ++i) {
 		if (kOrder[i] == language)
-			_language = i;
+			return i;
 	}
+	return 0;
+}
 
+bool TextManager::load(Common::Language language) {
+	_language = languageNumber(language);
 	const uint32 kGeneralLanguages = 0xf19c, kItemLanguages = 0xf1ac;
 	_general = loadPackedFile("ALL.ALL");
 	_items = loadPackedFile("ICONS.ALL");
@@ -172,6 +175,15 @@ int TextManager::wordWidth(const byte *text) const {
 			return width;
 		width += glyphWidth(kFontNormal, c);
 	}
+}
+
+int TextManager::lineWidth(const byte *text) const {
+	int width = 0;
+	for (; *text; ++text) {
+		const byte c = translate(*text);
+		width += c > 32 ? glyphWidth(kFontNormal, c) : 5;
+	}
+	return width;
 }
 
 const byte *TextManager::print(const Bitmap &bitmap, const byte *text, const Common::Rect &area, int lineWidth, byte color, int linesPerPage) const {

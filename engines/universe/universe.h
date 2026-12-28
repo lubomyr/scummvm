@@ -156,6 +156,7 @@ private:
 		int x, y;
 	} _gameOver;
 	bool _won;
+	bool _finished;
 	Common::Point _mouse;
 	bool _leftClick, _rightClick;
 
@@ -182,6 +183,7 @@ private:
 	int neighbourScene(int step) const;
 	void showGameOver();
 	void showEnding();
+	void showEpilogue();
 	void initCar();
 	void describeScene();
 	bool loadSceneFiles(int num);
@@ -217,6 +219,7 @@ public:
 	Common::Error saveGameStream(Common::WriteStream *stream, bool isAutosave = false) override;
 	uint32 getRandomNumber(uint maxNum) { return _randomSource.getRandomNumber(maxNum); }
 
+	const Executable &executable() const { return _exe; }
 	int sceneNum() const { return _sceneNum; }
 	bool loadScene(int num);
 	void changeScene(int num) { _nextScene = num; }
@@ -225,8 +228,8 @@ public:
 	void gameOver(int text, uint32 definition, int x, int y);
 	/** The Emperor is defeated. Shows the ending after this frame */
 	void winGame() { _won = true; }
-	/** Leave the game after the last scene */
-	void finishGame();
+	/** The last scene is over. Shows the epilogue after this frame */
+	void finishGame() { _finished = true; }
 	/** Show another part of a large scene. The map is 0 for a normal picture */
 	void showScreen(int num, uint32 map, uint32 objectList, uint32 hotspots);
 	/** Go to a neighbour of the current screen */
