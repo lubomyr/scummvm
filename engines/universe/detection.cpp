@@ -38,4 +38,14 @@ UniverseMetaEngineDetection::UniverseMetaEngineDetection() : AdvancedMetaEngineD
 	Universe::gameDescriptions, Universe::universeGames) {
 }
 
+/** Every variant has all languages, so the player may still change it in the settings of the game */
+DetectedGame UniverseMetaEngineDetection::toDetectedGame(const ADDetectedGame &adGame, ADDetectedGameExtraInfo *extraInfo) const {
+	DetectedGame game = AdvancedMetaEngineDetection::toDetectedGame(adGame, extraInfo);
+	for (const ADGameDescription *desc = Universe::gameDescriptions; desc->gameId; ++desc) {
+		if (desc->language != adGame.desc->language)
+			game.appendGUIOptions(Common::getGameGUIOptionsDescriptionLanguage(desc->language));
+	}
+	return game;
+}
+
 REGISTER_PLUGIN_STATIC(UNIVERSE_DETECTION, PLUGIN_TYPE_ENGINE_DETECTION, UniverseMetaEngineDetection);

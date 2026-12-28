@@ -56,7 +56,15 @@ static const byte *textAt(const ByteArray &data, uint num) {
 	return pos + sizeof(kNoText) <= data.size() ? &data[pos] : kNoText;
 }
 
-bool TextManager::load() {
+bool TextManager::load(Common::Language language) {
+	// In the order of the files
+	static const Common::Language kOrder[kLanguages] = { Common::EN_ANY, Common::FR_FRA, Common::DE_DEU, Common::IT_ITA };
+	_language = 0;
+	for (int i = 0; i < kLanguages; ++i) {
+		if (kOrder[i] == language)
+			_language = i;
+	}
+
 	const uint32 kGeneralLanguages = 0xf19c, kItemLanguages = 0xf1ac;
 	_general = loadPackedFile("ALL.ALL");
 	_items = loadPackedFile("ICONS.ALL");

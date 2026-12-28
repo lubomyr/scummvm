@@ -907,7 +907,7 @@ Common::Error UniverseEngine::run() {
 	setDebugger(new Console(this));
 
 	if (!_exe.load() || !_sprites.append(loadPackedFile("BORIS.SPR"), 0) || _sprites.size() != kHeroFrames
-			|| !_text.load() || !_interface.load())
+			|| !_text.load(_gameDescription->language) || !_interface.load())
 		return Common::kReadingFailed;
 
 	int first = kFirstScene;

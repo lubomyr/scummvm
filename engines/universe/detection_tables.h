@@ -26,19 +26,28 @@ const PlainGameDescriptor universeGames[] = {
 	{ 0, 0 }
 };
 
+// The files contain the texts in all languages
+#define UNIVERSE_AMIGA(language) \
+	{ \
+		"universe", \
+		nullptr, \
+		AD_ENTRY2s("CODE.PRG", "922202f16364de163dd76c8ec915517d", 36411, \
+		           "PART1.DAT", "9b5258b686fc4171b4da3afec82a000d", 261671), \
+		language, \
+		Common::kPlatformAmiga, \
+		ADGF_UNSTABLE, \
+		GUIO1(GUIO_NONE) \
+	}
+
 const ADGameDescription gameDescriptions[] = {
-	{
-		"universe",
-		nullptr,
-		AD_ENTRY2s("CODE.PRG", "922202f16364de163dd76c8ec915517d", 36411,
-		           "PART1.DAT", "9b5258b686fc4171b4da3afec82a000d", 261671),
-		Common::EN_ANY,
-		Common::kPlatformAmiga,
-		ADGF_UNSTABLE,
-		GUIO1(GUIO_NONE)
-	},
+	UNIVERSE_AMIGA(Common::EN_ANY),
+	UNIVERSE_AMIGA(Common::FR_FRA),
+	UNIVERSE_AMIGA(Common::DE_DEU),
+	UNIVERSE_AMIGA(Common::IT_ITA),
 
 	AD_TABLE_END_MARKER
 };
+
+#undef UNIVERSE_AMIGA
 
 } // End of namespace Universe

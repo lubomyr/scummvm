@@ -28,7 +28,7 @@ namespace Universe {
 
 enum {
 	kSaveMagic = MKTAG('U', 'N', 'I', 'V'),
-	kSaveVersion = 2,
+	kSaveVersion = 3,
 	kFirstSaveVersion = 1,
 	kNoMoreChanges = 0xffffffff
 };
@@ -72,6 +72,20 @@ static bool syncChanges(Common::Serializer &s, ByteArray &data, const ByteArray 
 	return !s.err();
 }
 
+static bool skipChanges(Common::Serializer &s) {
+	while (!s.err()) {
+		uint32 start = 0, length = 0;
+		s.syncAsUint32LE(start);
+		if (start == kNoMoreChanges)
+			return !s.err();
+		s.syncAsUint32LE(length);
+		byte unused = 0;
+		while (length-- && !s.err())
+			s.syncAsByte(unused);
+	}
+	return false;
+}
+
 bool Executable::sync(Common::Serializer &s) {
 	return syncChanges(s, _data, _original);
 }
@@ -85,7 +99,15 @@ bool BackgroundAnimations::sync(Common::Serializer &s) {
 }
 
 bool TextManager::sync(Common::Serializer &s) {
-	return syncChanges(s, _scene, _originalScene);
+	// Older saved games are all English
+	byte language = s.isSaving() ? _language : 0;
+	s.syncAsByte(language, 3);
+	if (language == _language)
+		return syncChanges(s, _scene, _originalScene);
+
+	// The changes belong to the texts of another language
+	_scene = _originalScene;
+	return skipChanges(s);
 }
 
 void ObjectManager::sync(Common::Serializer &s) {

@@ -14,12 +14,12 @@ It needs the original game files and is licensed under the GPLv3 or later, like 
 - Right click (or Space, or Return) opens the panel with the actions and the inventory. Choose an action, then a thing in the scene. Right click again goes back.
 - Games are saved and loaded in the ScummVM menu (F5, Ctrl+F5 or the disk icon of the panel), but not while something is happening, such as a speech or an open terminal.
 - Page Up and Page Down switch between scenes. In the debugger console: `scene <number> [entrance]`, `music <number>`, `objects`.
-- The disk icon opens the ScummVM menu.
+- The files contain English, French, German and Italian. ScummVM asks for the language when the game is added, and it can be changed later in the settings of the game. Saved games work in all of them. On the command line: `--language=<en|fr|de|it>`.
 - `--boot-param=<number>` starts in a scene. `--boot-param=0` saves a picture of every scene to the current folder and quits.
 
 ## Known differences from the original
 
-- The speed of walking and of animations differs from the Amiga (noticed in the first scene). To be looked at once the rest works.
+- The language is chosen in ScummVM and not in a menu at the start.
 - After Boris dies, the original goes back to the title. Here the player can load a game, or go on from where Boris entered the scene.
 - A click on an exit always leads through it. In the original, Boris can stop a few pixels before it.
 - If the route finding of the original gives up at an obstacle, another one finds the way.

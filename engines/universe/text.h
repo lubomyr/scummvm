@@ -22,6 +22,7 @@
 #ifndef UNIVERSE_TEXT_H
 #define UNIVERSE_TEXT_H
 
+#include "common/language.h"
 #include "common/rect.h"
 #include "universe/resource.h"
 
@@ -64,7 +65,7 @@ private:
 public:
 	TextManager(const Executable &exe) : _exe(exe), _language(0) {}
 
-	bool load();
+	bool load(Common::Language language);
 	void loadScene(const SceneData &scene);
 	bool sync(Common::Serializer &s);
 
