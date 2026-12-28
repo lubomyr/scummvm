@@ -38,6 +38,7 @@ namespace Universe {
 enum { kExitsFourWays = 0xb4, kExitsRing = 0x210 };
 
 enum {
+	kRefreshRate = 50,		// Of the original screen
 	kFrameRate = 25,
 	kDisplayHeight = Interface::kPanelHeight,	// The panel is partly below the scene
 	kSpeechRoutine = 0x5ee6,
@@ -919,7 +920,8 @@ Common::Error UniverseEngine::run() {
 	if (!_loadStream)
 		describeScene();
 
-	Graphics::FrameLimiter limiter(g_system, kFrameRate);
+	// Always at the speed of the original, not at the refresh rate of the monitor
+	Graphics::FrameLimiter limiter(g_system, kRefreshRate, false);
 	while (!shouldQuit()) {
 		pollEvents();
 		updateKeys();
@@ -941,9 +943,9 @@ Common::Error UniverseEngine::run() {
 			describeScene();
 		}
 
-		limiter.delayBeforeSwap();
-		if (_logic->isSlow())
-			g_system->delayMillis(20);
+		const int refreshes = kRefreshRate / kFrameRate + (_logic->isSlow() ? 1 : 0);
+		for (int i = 0; i < refreshes; ++i)
+			limiter.delayBeforeSwap();
 		drawFrame();
 		limiter.startFrame();
 	}
