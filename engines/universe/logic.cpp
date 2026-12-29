@@ -7262,7 +7262,10 @@ public:
 class Scene44 : public SceneLogic {
 private:
 	enum {
-		kStarSpeed = 6, kExplosionFrames = 64,
+		kStarSpeed = 6,
+		// The animations end with the liner as it was. The original pauses with the frame before that
+		// on the screen, so these are a little shorter
+		kFirstDelay = 62, kLastDelay = 101,
 		// Positions after the block of the scene
 		kFirstExplosion = 16548, kLastExplosion = 30122,
 		// Later calls
@@ -7300,7 +7303,7 @@ public:
 			// The address of the only animation is missing in the list
 			if (_vm->validAddress(BackgroundAnimations::kBase, 18))
 				_vm->writeLong(BackgroundAnimations::kBase, BackgroundAnimations::kBase + 18);
-			callLater(kExplosionFrames, kEndOfExplosion);
+			callLater(kFirstDelay, kEndOfExplosion);
 			return true;
 		case kEndOfExplosion:
 			_vm->waitFrames(40);
@@ -7309,7 +7312,7 @@ public:
 		case 0x78106:
 			start();
 			loadAnimation(kLastExplosion);
-			callLater(103, kEndOfLiner);
+			callLater(kLastDelay, kEndOfLiner);
 			return true;
 		case kEndOfLiner:
 			_vm->waitFrames(40);
