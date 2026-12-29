@@ -77,11 +77,13 @@ private:
 	uint32 _heroUpdate;
 	Frame _heroFrame;	// Current frame of the hero, scaled for its depth
 	int _heroHeight;
+	bool _updating;
 
 	void updateHeroDepth();
 	void updateHeroEffect();
 	void scaleHero(int level);
 	Common::Array<int> drawOrder(bool onTop) const;
+	Common::Array<int> wholeDrawOrder() const;
 	const Frame *frameOf(const Object &obj) const;
 	void draw(const Object &obj);
 	void update(Object &obj);
@@ -98,7 +100,7 @@ private:
 public:
 	enum { kEffectFlash = 0x5256, kEffectDissolve = 0x529a };	// Boris is hit
 
-	ObjectManager(UniverseEngine *vm) : _vm(vm), _lastSpawned(nullptr), _heroUpdate(0), _heroHeight(0) {}
+	ObjectManager(UniverseEngine *vm) : _vm(vm), _lastSpawned(nullptr), _heroUpdate(0), _heroHeight(0), _updating(false) {}
 
 	Object &hero() { return _objects[0]; }
 	Object *get(int num) { return num >= 0 && num < kObjectCount ? &_objects[num] : nullptr; }
@@ -124,6 +126,10 @@ public:
 	bool isVisible(const Object &obj) const;
 	void scroll(int dx, int dy);
 	void drawAndUpdate();
+	/** Draw the objects as they are now */
+	void drawAll();
+	/** Is a frame only drawn in part? */
+	bool isUpdating() const { return _updating; }
 };
 
 } // End of namespace Universe

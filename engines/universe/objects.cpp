@@ -692,18 +692,8 @@ void ObjectManager::update(Object &obj) {
 		_vm->callRoutine(obj.getLong(Object::kUpdate), &obj);
 }
 
-void ObjectManager::drawAndUpdate() {
-	updateHero();
-	updateHeroDepth();
-	if (hero().active() && hero().getLong(Object::kUpdate))
-		_vm->callRoutine(hero().getLong(Object::kUpdate), &hero());
-	updateHeroPath(kVarHeroX, kVarHeroPathX);
-	updateHeroPath(kVarHeroY, kVarHeroPathY);
-
-	// Like in the original, scripts cannot change what the hero does, although some try
-	_heroUpdate = hero().getLong(Object::kUpdate);
-	hero().setLong(Object::kUpdate, 0);
-
+/** The objects from the back to the front */
+Common::Array<int> ObjectManager::wholeDrawOrder() const {
 	const Common::Array<int> normal = drawOrder(false), onTop = drawOrder(true);
 	Common::Array<int> order;
 	for (uint i = 0; i < onTop.size(); ++i) {
@@ -715,7 +705,30 @@ void ObjectManager::drawAndUpdate() {
 		if (!_objects[onTop[i]].hasFlag(Object::kFirst))
 			order.push_back(onTop[i]);
 	}
+	return order;
+}
 
+void ObjectManager::drawAll() {
+	const Common::Array<int> order = wholeDrawOrder();
+	for (uint i = 0; i < order.size(); ++i)
+		draw(_objects[order[i]]);
+}
+
+void ObjectManager::drawAndUpdate() {
+	const bool wasUpdating = _updating;
+	_updating = true;
+	updateHero();
+	updateHeroDepth();
+	if (hero().active() && hero().getLong(Object::kUpdate))
+		_vm->callRoutine(hero().getLong(Object::kUpdate), &hero());
+	updateHeroPath(kVarHeroX, kVarHeroPathX);
+	updateHeroPath(kVarHeroY, kVarHeroPathY);
+
+	// Like in the original, scripts cannot change what the hero does, although some try
+	_heroUpdate = hero().getLong(Object::kUpdate);
+	hero().setLong(Object::kUpdate, 0);
+
+	const Common::Array<int> order = wholeDrawOrder();
 	for (uint i = 0; i < order.size(); ++i) {
 		Object &obj = _objects[order[i]];
 		// An earlier object may have removed this one
@@ -729,6 +742,7 @@ void ObjectManager::drawAndUpdate() {
 		obj.set(Object::kFlags, obj.get(Object::kFlags) & ~Object::kDrawn);
 	}
 	hero().setLong(Object::kUpdate, _heroUpdate);
+	_updating = wasUpdating;
 }
 
 } // End of namespace Universe

@@ -1305,6 +1305,29 @@ bool Interface::call(uint32 address) {
 
 // Text on screen
 
+/**
+ * The hero is updated before the objects are drawn. What he starts then waits for the player,
+ * so the rest of the picture has to be there. The original shows its last frame again.
+ */
+class WholePicture {
+private:
+	UniverseEngine *_vm;
+	ByteArray _canvas;
+
+public:
+	WholePicture(UniverseEngine *vm) : _vm(vm) {
+		if (!_vm->_objects.isUpdating())
+			return;
+		_canvas = ByteArray(_vm->_canvas, sizeof(_vm->_canvas));
+		_vm->_objects.drawAll();
+	}
+
+	~WholePicture() {
+		if (!_canvas.empty())
+			memcpy(_vm->_canvas, &_canvas[0], _canvas.size());
+	}
+};
+
 /** Texts either have a fixed position or go above the target */
 Interface::TextBox Interface::placeText(int num, bool speech) const {
 	TextBox box;
@@ -1338,6 +1361,7 @@ Interface::TextBox Interface::placeText(int num, bool speech) const {
 void Interface::showText(int num, int frames, byte color) {
 	if ((num & 0xffff) == 0xffff)
 		return;
+	const WholePicture whole(_vm);
 	const TextBox box = placeText(num, false);
 	const Bitmap canvas(_vm->_canvas, kScreenWidth, kScreenHeight);
 	const Common::Rect area(box.x * 8, box.y * 8, (box.x + box.width) * 8, box.y * 8 + box.height);
@@ -1374,6 +1398,7 @@ void Interface::voiceSay(int num, const Common::Point &pos) {
 
 void Interface::speak(int num, bool tail) {
 	enum { kFramesPerChar = 10 };
+	const WholePicture whole(_vm);
 	memcpy(_savedCanvas, _vm->_canvas, sizeof(_savedCanvas));
 	const byte *text = drawSpeech(num, tail);
 	_vm->waitForClick(strlen((const char *)text) * kFramesPerChar);
@@ -1645,6 +1670,7 @@ void Interface::talk(int num, bool faces, bool heroOnRight) {
 	const uint32 dialogs = _vm->_scene.headerLong(0x62);
 	enum { kDialogSize = 8, kEnd = 0xffff, kFramesPerWord = 10, kExtraFrames = 100, kFramesPerChar = 4 };
 	const Target target = _target;
+	const WholePicture whole(_vm);
 	const ByteArray picture(_vm->_canvas, sizeof(_vm->_canvas));
 	int action = -1;
 
