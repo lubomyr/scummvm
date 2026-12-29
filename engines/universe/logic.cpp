@@ -6278,6 +6278,11 @@ private:
 public:
 	Scene25(UniverseEngine *vm) : SceneLogic(vm) {}
 
+	void restore() override {
+		// He could not move here in earlier versions
+		_vm->setVarByte(kVarHeroLocked, 0);
+	}
+
 	bool call(uint32 address, Object *obj, uint32 argument) override {
 		if (!obj)
 			return false;
@@ -6293,7 +6298,7 @@ public:
 		case 0x780e2:
 			callLater(25, kOpenDuct);
 			_vm->setVarByte(kVarInputBlocked, 0xff);
-			_vm->setVarByte(kVarHeroLocked, 0xff);
+			_vm->setVarByte(kVarOnWaypoints, 0xff);
 			return true;
 		case kOpenDuct:
 			_vm->_objects.spawn(kDefDuct, 204, 129);
