@@ -3736,14 +3736,14 @@ private:
 
 	// What happens in the bays
 
-	/** The cable lies in the tool box, so the player has to find it first */
+	/** The cable lies in the tool box. The first of two objects at one place is the one that is found */
 	void putCableOnTop() {
-		Object *cable = _vm->_objects.findByFrame(kToolBoxFrame);
-		if (!cable || cable->get(kCounter))
+		Object *box = _vm->_objects.findByFrame(kToolBoxFrame);
+		if (!box || !box->get(kCounter))
 			return;
-		for (int i = ObjectManager::kObjectCount - 1; i > 0; --i) {
-			Object *box = _vm->_objects.get(i);
-			if (box->get(Object::kFrame) == kToolBoxFrame && box->get(kCounter)) {
+		for (int i = 1; i < ObjectManager::kObjectCount; ++i) {
+			Object *cable = _vm->_objects.get(i);
+			if (cable->active() && cable->get(Object::kFrame) == kToolBoxFrame && !cable->get(kCounter)) {
 				SWAP(*box, *cable);
 				return;
 			}
@@ -3916,6 +3916,8 @@ public:
 			loadSprites(sprites);
 		if (isMirrored())
 			mirrorSprites();
+		// Older saved games have them the wrong way round
+		putCableOnTop();
 	}
 
 	bool call(uint32 address, Object *obj, uint32 argument) override {
