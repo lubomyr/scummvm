@@ -5282,9 +5282,10 @@ private:
 		if (!_vm->_animations.replace(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(right ? kRightAnimations : kLeftAnimations))))
 			warning("The corridor has no background animations");
 
-		const int shift = right ? -kHalfWidth : kHalfWidth;
+		// The objects come around the other side of the scene, so they do not move as Boris does
+		const int shift = right ? kHalfWidth : -kHalfWidth;
 		_vm->_objects.scroll(shift, 0);
-		_vm->setVar(kVarHeroX, _vm->getVar(kVarHeroX) + shift);
+		_vm->setVar(kVarHeroX, _vm->getVar(kVarHeroX) - shift);
 		_vm->_walker.stop();
 		setAreas();
 		if (right) {
@@ -5293,6 +5294,20 @@ private:
 			switchField();
 			if (_vm->testFlag(kFlagFieldOpened))
 				removeVerbs();
+		}
+	}
+
+	/** Earlier versions put the objects of the right half too far to the right */
+	void repairPositions() {
+		enum { kFirstFrame = kFieldFrame, kLastFrame = 137, kWrongX = 81, kDistance = 48 };
+		const Object *wall = _vm->_objects.findByFrame(kLastFrame);
+		if (!wall || wall->get(Object::kX) != kWrongX)
+			return;
+		for (int i = 1; i < ObjectManager::kObjectCount; ++i) {
+			Object &obj = *_vm->_objects.get(i);
+			const int frame = obj.get(Object::kFrame);
+			if (obj.active() && frame >= kFirstFrame && frame <= kLastFrame)
+				obj.set(Object::kX, obj.get(Object::kX) - kDistance);
 		}
 	}
 
@@ -5314,7 +5329,11 @@ private:
 public:
 	Scene21(UniverseEngine *vm) : SceneLogic(vm) {}
 
-	void restore() override { loadPalette(); }
+	void restore() override {
+		loadPalette();
+		if (isRight())
+			repairPositions();
+	}
 
 	bool call(uint32 address, Object *obj, uint32 argument) override {
 		if (!obj)
