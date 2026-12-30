@@ -227,6 +227,7 @@ public:
 	uint32 getRandomNumber(uint maxNum) { return _randomSource.getRandomNumber(maxNum); }
 
 	const Executable &executable() const { return _exe; }
+	bool isCD32() const { return _gameDescription->platform == Common::kPlatformAmiga && _gameDescription->extra; }
 	int sceneNum() const { return _sceneNum; }
 	bool loadScene(int num);
 	void changeScene(int num) { _nextScene = num; }

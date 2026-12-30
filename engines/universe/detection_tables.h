@@ -39,15 +39,32 @@ const PlainGameDescriptor universeGames[] = {
 		GUIO1(GUIO_NONE) \
 	}
 
+#define UNIVERSE_CD32(language) \
+	{ \
+		"universe", \
+		"CD32", \
+		AD_ENTRY2s("CODE.PRG", "e61b09ff0b50e82b2954ec1b3e5111fe", 37841, \
+		           "PART1.DAT", "8ef11d32883fd4d4f8d5c351afe2fc17", 261659), \
+		language, \
+		Common::kPlatformAmiga, \
+		ADGF_UNSTABLE | ADGF_CD, \
+		GUIO1(GUIO_NONE) \
+	}
+
 const ADGameDescription gameDescriptions[] = {
 	UNIVERSE_AMIGA(Common::EN_ANY),
 	UNIVERSE_AMIGA(Common::FR_FRA),
 	UNIVERSE_AMIGA(Common::DE_DEU),
 	UNIVERSE_AMIGA(Common::IT_ITA),
+	UNIVERSE_CD32(Common::EN_ANY),
+	UNIVERSE_CD32(Common::FR_FRA),
+	UNIVERSE_CD32(Common::DE_DEU),
+	UNIVERSE_CD32(Common::IT_ITA),
 
 	AD_TABLE_END_MARKER
 };
 
 #undef UNIVERSE_AMIGA
+#undef UNIVERSE_CD32
 
 } // End of namespace Universe

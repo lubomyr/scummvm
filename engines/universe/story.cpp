@@ -68,6 +68,8 @@ uint16 Story::word(uint32 address) const {
 
 bool Story::load(Common::Language language) {
 	_program = loadPackedFile("INTRO.PRG");
+	if (_vm->isCD32())
+		useFloppyLayout(_program, kCD32Intro);
 	enum { kMinDataSize = kTravelStarsAnimation + 6 };
 	const uint32 pos = dword(kTextFiles + TextManager::languageNumber(language) * 4) - kProgramBase;
 	if (pos < _program.size())

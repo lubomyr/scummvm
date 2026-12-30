@@ -960,13 +960,16 @@ Common::Error UniverseEngine::run() {
 	_screen.create(kScreenWidth, kDisplayHeight, format);
 	setDebugger(new Console(this));
 
-	if (!_exe.load() || !_sprites.append(loadPackedFile("BORIS.SPR"), 0) || _sprites.size() != kHeroFrames
+	if (!_exe.load(isCD32()) || !_sprites.append(loadPackedFile("BORIS.SPR"), 0) || _sprites.size() != kHeroFrames
 			|| !_text.load(_gameDescription->language) || !_interface.load())
 		return Common::kReadingFailed;
 
-	// The extra path may lead to the music of the CD32 version
+	// The CD32 version has no other music. For the floppy version, the extra path may lead to the tracks
 	const uint kFirstAudioTrack = 2, kLastAudioTrack = 24;
-	_music.setFromCD(existExtractedCDAudioFiles(kFirstAudioTrack) && existExtractedCDAudioFiles(kLastAudioTrack));
+	const bool hasTracks = existExtractedCDAudioFiles(kFirstAudioTrack) && existExtractedCDAudioFiles(kLastAudioTrack);
+	_music.setFromCD(hasTracks || isCD32());
+	if (!hasTracks && isCD32())
+		warnMissingExtractedCDAudio();
 
 	int first = kFirstScene;
 	if (ConfMan.hasKey("boot_param"))

@@ -27,7 +27,7 @@ namespace Universe {
 
 enum {
 	// The machines in the bar
-	kBarGameOverPicture = 35994, kBarDigits = 0x79db4,
+	kBarGameOverPicture = 35994, kBarGameOverPictureCD32 = 36006, kBarDigits = 0x79db4,
 	kDigitSize = 8,
 	kMaxScore = 100000000
 };
@@ -103,6 +103,9 @@ bool ArcadeGame::waitForStart(const ByteArray &picture) {
 	do {
 		if (!_vm->showGameFrame())
 			return false;
+		// The blue button of the CD32 leaves the machine, as the picture says
+		if (_vm->isCD32() && _vm->rightClicked())
+			return false;
 	} while (!_vm->clicked() && !_vm->rightClicked());
 	return true;
 }
@@ -150,7 +153,7 @@ enum {
 
 static const uint32 kLevelList = 0x795f6;	// Positions of the levels after the block of the scene
 
-BreakIn::BreakIn(UniverseEngine *vm) : ArcadeGame(vm, kBarGameOverPicture, kBarDigits), _brickCount(0), _ballCount(0), _batX(0), _lastBatX(0),
+BreakIn::BreakIn(UniverseEngine *vm) : ArcadeGame(vm, vm->isCD32() ? kBarGameOverPictureCD32 : kBarGameOverPicture, kBarDigits), _brickCount(0), _ballCount(0), _batX(0), _lastBatX(0),
 	_hits(0), _bonus(0), _ballLost(false) {
 	memset(_bricks, 0, sizeof(_bricks));
 }
@@ -348,7 +351,7 @@ enum {
 	kFraction = 0x10000, kSpeedStep = 0x4000, kFasterStep = 0x2000, kStepDistance = 4 * kFraction, kMaxAlienSpeed = 8
 };
 
-Invaders::Invaders(UniverseEngine *vm) : ArcadeGame(vm, kBarGameOverPicture, kBarDigits), _alienCount(0), _blockX(0), _speed(0), _firstSpeed(0), _blockY(0),
+Invaders::Invaders(UniverseEngine *vm) : ArcadeGame(vm, vm->isCD32() ? kBarGameOverPictureCD32 : kBarGameOverPicture, kBarDigits), _alienCount(0), _blockX(0), _speed(0), _firstSpeed(0), _blockY(0),
 	_step(0), _stepTime(0), _untilFaster(0), _killsPerSpeed(0), _shipHit(false), _crashed(false) {
 	memset(_aliens, 0, sizeof(_aliens));
 }
@@ -564,7 +567,7 @@ bool Invaders::play() {
 
 enum {
 	// Positions after the block of the scene
-	kMazeTiles = 37554, kMazeGameOverPicture = 42840,
+	kMazeTiles = 37554, kMazeGameOverPicture = 42840, kMazeGameOverPictureCD32 = 42706,
 	// Memory of the scene
 	kMazeDigits = 0x790c4, kMazeLevels = 0x79164,
 
@@ -575,7 +578,7 @@ enum {
 	kDotPoints = 100, kGhostPoints = 1000, kMazeTileBytes = 128
 };
 
-GhostMaze::GhostMaze(UniverseEngine *vm) : ArcadeGame(vm, kMazeGameOverPicture, kMazeDigits, kRows * kTileSize), _dotCount(0), _heroSteps(0),
+GhostMaze::GhostMaze(UniverseEngine *vm) : ArcadeGame(vm, vm->isCD32() ? kMazeGameOverPictureCD32 : kMazeGameOverPicture, kMazeDigits, kRows * kTileSize), _dotCount(0), _heroSteps(0),
 	_wishX(0), _wishY(0), _ghostsOut(0), _untilGhost(0), _power(0), _level(0), _frame(0), _caught(false) {
 	memset(_cells, 0, sizeof(_cells));
 	memset(_maze, 0, sizeof(_maze));

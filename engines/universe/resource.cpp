@@ -69,12 +69,15 @@ ByteArray loadPackedFile(const Common::String &name) {
 	return unpackRNC(packed, 0);
 }
 
-bool Executable::load() {
+bool Executable::load(bool cd32) {
+	_cd32 = cd32;
 	_data = loadPackedFile("CODE.PRG");
 	if (_data.size() < 0x11600)
 		return false;
 	// Addresses in the program count from after its first long
 	_data.erase(_data.begin(), _data.begin() + 4);
+	if (_cd32)
+		useFloppyLayout(_data, kCD32Program);
 	_original = _data;
 	return true;
 }
@@ -94,6 +97,13 @@ Common::String Executable::string(uint32 address) const {
 	return result;
 }
 
+/** The floppy version has the number of the disk before the name */
+Common::String Executable::fileName(uint32 address) const {
+	Common::String result = string(_cd32 ? address : address + 1);
+	result.toUppercase();
+	return result;
+}
+
 bool SceneData::load(const Executable &exe, int sceneNum) {
 	const uint32 kSceneTable = 0xf37c, kPartNames = 0x112ae;
 	if (sceneNum < 1 || sceneNum > kSceneCount)
@@ -102,9 +112,7 @@ bool SceneData::load(const Executable &exe, int sceneNum) {
 	int16 part = (int16)exe.word(kSceneTable + (sceneNum - 1) * 6);
 	uint32 address = exe.dword(kSceneTable + (sceneNum - 1) * 6 + 2);
 	uint32 nameAddress = part >= 0 ? exe.dword(kPartNames + part * 4) : address;
-	// The first character of the name is the disk number
-	Common::String name = nameAddress ? exe.string(nameAddress + 1) : Common::String();
-	name.toUppercase();
+	Common::String name = nameAddress ? exe.fileName(nameAddress) : Common::String();
 	if (!name.hasSuffix(".DAT"))
 		return false;
 
@@ -127,10 +135,12 @@ bool SceneData::load(const Executable &exe, int sceneNum) {
 		_fileName = name;
 	}
 
-	uint32 offset = part >= 0 ? address - kPartBase : 0;
+	uint32 offset = part >= 0 ? address - (exe.isCD32() ? kCD32PartBase : kPartBase) : 0;
 	ByteArray block = unpackRNC(_file, offset);
 	if (block.size() < 0x76)
 		return false;
+	if (exe.isCD32())
+		useFloppyLayout(block, kCD32Scene, sceneNum);
 	_block = _original = block;
 	// The data that follows starts at an even position
 	_rawBase = offset + ((packedSize(_file, offset) + 1) & ~1);

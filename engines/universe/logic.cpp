@@ -4962,7 +4962,7 @@ private:
 		kFlagSpiked = 81, kFlagGuardAsleep = 82, kFlagHasBadge = 67,
 		kBadge = 0xe8b4, kBrandy = 0xe8d4, kSpikedBrandy = 0xea74,
 		kGuardFrame = 126, kGuardAsleepFrame = 131,
-		kInvadersTitle = 33424, kBreakInTitle = 36970,
+		kInvadersTitle = 33424, kBreakInTitle = 36970, kBreakInTitleCD32 = 36982,
 
 		// Memory of the scene
 		kGuard = 0x7830a, kGuardDialog = 0x799ce, kGuardVerbs = 0x799d0,
@@ -5180,7 +5180,7 @@ public:
 		}
 		case kBreakIn: {
 			BreakIn game(_vm);
-			playArcade(game, kBreakInColors, kBreakInTitle);
+			playArcade(game, kBreakInColors, _vm->isCD32() ? kBreakInTitleCD32 : kBreakInTitle);
 			return true;
 		}
 		default:

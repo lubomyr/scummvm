@@ -2,6 +2,7 @@ MODULE := engines/universe
 
 MODULE_OBJS = \
 	arcade.o \
+	cd32.o \
 	console.o \
 	ending.o \
 	graphics.o \

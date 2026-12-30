@@ -37,7 +37,8 @@ enum {
 	kRncHeaderSize = 18,
 	kSceneCount = 58,
 	kSceneBase = 0x78000,	// Address the original unpacks scene blocks to
-	kPartBase = 0x31758		// Address the original unpacks PART files to
+	kPartBase = 0x31758,	// Address the original unpacks PART files to
+	kCD32PartBase = 0x32b58
 };
 
 /** Whether an RNC block starts at the given position */
@@ -52,14 +53,30 @@ ByteArray unpackRNC(const ByteArray &data, uint32 offset);
 /** Open and unpack a game file. Returns an empty array if it does not exist */
 ByteArray loadPackedFile(const Common::String &name);
 
+/** Data in the order of the CD32 version, by the address the original loads it to */
+enum CD32Data {
+	kCD32Program,
+	kCD32Intro,
+	kCD32Scene
+};
+
+/**
+ * Most data of the CD32 version are the same as in the floppy version, but at other addresses.
+ * Put them where the floppy version has them, so that the rest of the engine need not care.
+ */
+void useFloppyLayout(ByteArray &data, CD32Data type, int sceneNum = 0);
+
 /** The original main program: holds tables for scenes, music and hero scaling */
 class Executable {
 private:
 	ByteArray _data;
 	ByteArray _original;	// Without what the game has changed
+	bool _cd32;
 
 public:
-	bool load();
+	Executable() : _cd32(false) {}
+	bool load(bool cd32);
+	bool isCD32() const { return _cd32; }
 	void restore() { _data = _original; }
 	bool sync(Common::Serializer &s);
 
@@ -68,6 +85,7 @@ public:
 	uint32 dword(uint32 address) const;
 	void writeByte(uint32 address, byte value) { _data[address] = value; }
 	Common::String string(uint32 address) const;
+	Common::String fileName(uint32 address) const;
 };
 
 /** One unpacked scene block and the raw data that follows it */

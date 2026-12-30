@@ -278,8 +278,7 @@ bool Music::start(const Executable &exe, int sceneNum, int tune, int cdTune) {
 	if (tune >= 0) {
 		const int16 file = exe.word(kSceneFiles + (sceneNum - 1) * 2);
 		if (file >= 0)
-			name = exe.string(exe.dword(kFileNames + file * 4) + 1);
-		name.toUppercase();
+			name = exe.fileName(exe.dword(kFileNames + file * 4));
 	}
 	if (!_fromCD) {
 		const bool result = tune < 0 || playFile(exe, name, tune);
