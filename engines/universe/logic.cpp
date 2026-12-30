@@ -3497,6 +3497,66 @@ public:
 	}
 };
 
+/** Only the CD32 version shows it: The liner leaves the station. The stars turn like above */
+class Scene38 : public SceneLogic {
+private:
+	TurningStars _stars;
+
+public:
+	Scene38(UniverseEngine *vm) : SceneLogic(vm), _stars(vm) {}
+
+	void drawBehindObjects() override { _stars.draw(); }
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		enum { kEnd = 0x780f2 };
+		switch (address) {
+		case 0x7808c:	// Entrance
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->setVarByte(kVarCursorHidden, 0xff);
+			_vm->setVar(kVarDelay, 150);
+			_vm->setVarLong(kVarDelayedCall, kEnd);
+			return true;
+		case kEnd:
+			_vm->changeScene(40, 0);
+			return true;
+		case 0x782bc:	// A light that is only there every second frame
+			if (!obj)
+				return false;
+			obj->set(Object::kFlags, obj->get(Object::kFlags) ^ Object::kHidden);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+/** Only the CD32 version shows it: The way from the Colossus down to Koros */
+class Scene56 : public SceneLogic {
+public:
+	Scene56(UniverseEngine *vm) : SceneLogic(vm) {}
+
+	bool call(uint32 address, Object *obj, uint32 argument) override {
+		enum { kAnimationData = 32782, kListSize = 18, kFrames = 4 + 192, kEnd = 0x780c2 };
+		switch (address) {
+		case 0x78082:	// Entrance
+			_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kAnimationData)));
+			if (_vm->validAddress(BackgroundAnimations::kBase, 4))
+				_vm->writeLong(BackgroundAnimations::kBase, BackgroundAnimations::kBase + kListSize);
+			_vm->setVarByte(kVarHeroLocked, 0xff);
+			_vm->setVarByte(kVarInputBlocked, 0xff);
+			_vm->setVarByte(kVarCursorHidden, 0xff);
+			_vm->setVar(kVarDelay, kFrames);
+			_vm->setVarLong(kVarDelayedCall, kEnd);
+			return true;
+		case kEnd:
+			_vm->changeScene(26, 0);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
 /**
  * Landing bays of the Wheelworld. They all use the same picture, and the entrance
  * tells which one it is. The car stays in the bay where Boris has left it.
@@ -5427,8 +5487,8 @@ public:
 			_vm->queueSpeech(87, 0x7851a);
 			callLater(10, kFlyAway);
 			return true;
-		case kFlyAway:
-			_vm->changeScene(40, 0);
+		case kFlyAway:	// The CD32 version shows the liner first
+			_vm->changeScene(_vm->isCD32() ? 38 : 40, 0);
 			return true;
 		default:
 			return false;
@@ -8405,8 +8465,8 @@ public:
 			updateRebel(*obj);
 			return true;
 
-		case 0x783f2:	// Down to the planet
-			_vm->changeScene(26, 0);
+		case 0x783f2:	// Down to the planet. The CD32 version shows the way
+			_vm->changeScene(_vm->isCD32() ? 56 : 26, 0);
 			return true;
 		default:
 			return false;
@@ -10771,6 +10831,8 @@ SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 		return new Scene36(vm);
 	case 37:
 		return new Scene37(vm);
+	case 38:
+		return new Scene38(vm);
 	case 40:
 		return new Scene40(vm);
 	case 41:
@@ -10799,6 +10861,8 @@ SceneLogic *SceneLogic::create(UniverseEngine *vm, int sceneNum) {
 		return new Scene52(vm);
 	case 55:
 		return new Scene55(vm);
+	case 56:
+		return new Scene56(vm);
 	case 57:
 		return new Scene57(vm);
 	default:
