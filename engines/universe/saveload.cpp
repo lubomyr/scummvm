@@ -28,7 +28,7 @@ namespace Universe {
 
 enum {
 	kSaveMagic = MKTAG('U', 'N', 'I', 'V'),
-	kSaveVersion = 3,
+	kSaveVersion = 4,
 	kFirstSaveVersion = 1,
 	kNoMoreChanges = 0xffffffff
 };
@@ -138,18 +138,8 @@ bool UniverseEngine::syncState(Common::Serializer &s) {
 	if (s.getVersion() >= 2 && !_animations.sync(s))
 		return false;
 
-	int16 tune = _music.current();
-	Common::String file = _music.fileName();
-	s.syncAsSint16LE(tune);
-	s.syncString(file);
-	if (s.err())
-		return false;
-	if (s.isLoading()) {
-		_music.stop();
-		if (tune >= 0)
-			_music.playFile(_exe, file, tune);
-	}
-	return true;
+	_music.sync(s, _exe, getVar(kVarSceneIndex) + 1);
+	return !s.err();
 }
 
 /** Only while the player has the control, as nothing else would go on after loading */

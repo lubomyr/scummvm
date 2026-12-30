@@ -15,6 +15,7 @@ It needs the original game files and is licensed under the GPLv3 or later, like 
 - Games are saved and loaded in the ScummVM menu (F5, Ctrl+F5 or the disk icon of the panel), but not while something is happening, such as a speech or an open terminal.
 - Page Up and Page Down switch between scenes. In the debugger console: `scene <number> [entrance]`, `music <number>`, `objects`.
 - The files contain English, French, German and Italian. ScummVM asks for the language when the game is added, and it can be changed later in the settings of the game. Saved games work in all of them. On the command line: `--language=<en|fr|de|it>`.
+- The music of the CD32 version is played instead of the one of the floppy version if the audio tracks of its CD are found as `track02` to `track24` (WAV, or FLAC, Ogg Vorbis or MP3 if ScummVM supports them) in the extra path of the game or next to its files. Without the extra path, the music of the floppy version is back. Everything else stays as in the floppy version.
 - `--boot-param=<number>` starts in a scene. `--boot-param=0` saves a picture of every scene to the current folder and quits.
 
 ## Known differences from the original

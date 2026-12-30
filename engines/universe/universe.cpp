@@ -781,13 +781,7 @@ void UniverseEngine::openScene() {
 }
 
 void UniverseEngine::playSceneMusic() {
-	const uint32 kSceneTunes = 0xf1d4;
-	const int16 tune = getVar(kVarMusicOverride) ? getVar(kVarMusicOverride)
-		: (int16)_exe.word(kSceneTunes + getVar(kVarSceneIndex) * 2);
-	if (tune >= 0)
-		playMusic(tune);
-	else
-		_music.fadeIn();
+	_music.playScene(_exe, _sceneNum, getVar(kVarMusicOverride));
 }
 
 /** Show the canvas with the panel over it */
@@ -969,6 +963,10 @@ Common::Error UniverseEngine::run() {
 	if (!_exe.load() || !_sprites.append(loadPackedFile("BORIS.SPR"), 0) || _sprites.size() != kHeroFrames
 			|| !_text.load(_gameDescription->language) || !_interface.load())
 		return Common::kReadingFailed;
+
+	// The extra path may lead to the music of the CD32 version
+	const uint kFirstAudioTrack = 2, kLastAudioTrack = 24;
+	_music.setFromCD(existExtractedCDAudioFiles(kFirstAudioTrack) && existExtractedCDAudioFiles(kLastAudioTrack));
 
 	int first = kFirstScene;
 	if (ConfMan.hasKey("boot_param"))

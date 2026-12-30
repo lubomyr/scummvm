@@ -50,11 +50,8 @@ enum {
 	kCreditsPicture = 283072,
 	kTravelStarsAnimation = 285738,
 
-	kMusicTune = 71,
 	kFrameTime = 6
 };
-
-static const char *const kMusicFile = "TITLE.NP";
 
 Story::Story(UniverseEngine *vm) : _vm(vm), _last(0), _lastBook(1), _starList(0),
 	_skipped(false), _closing(false) {
@@ -366,7 +363,7 @@ void Story::showIntro(Common::Language language) {
 
 	getColors(picture, PlaneAnimation::kPictureSize, _colors);
 	applyColors();
-	_vm->_music.playFile(_vm->executable(), kMusicFile, kMusicTune);
+	_vm->_music.playStory(_vm->executable(), false);
 	_vm->_music.fadeIn(true);
 	wait(kPause);
 	play(changes, 0, PlaneAnimation::kPlanes);
@@ -374,6 +371,8 @@ void Story::showIntro(Common::Language language) {
 	wait(kPause);
 	fadeOut();
 
+	if (!_skipped)
+		_vm->_music.playStory(_vm->executable(), true);
 	makeSpread(0, kTitleSpread);
 	addTitle();
 	makeSpread(1, dword(kSpreadList));
@@ -403,7 +402,7 @@ void Story::showEpilogue(Common::Language language) {
 	// Boris is back in the machine of his uncle
 	getColors(machine, kBookPlanes * PlaneAnimation::kPlaneSize, _colors);
 	applyColors();
-	_vm->_music.playFile(_vm->executable(), kMusicFile, kMusicTune);
+	_vm->_music.playStory(_vm->executable(), true);
 	play(_data, kMachineAnimation, kBookPlanes);
 	wait(kPause);
 	uint16 colors[kColors];

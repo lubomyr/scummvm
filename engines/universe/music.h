@@ -23,38 +23,50 @@
 #define UNIVERSE_MUSIC_H
 
 #include "audio/mixer.h"
+#include "common/serializer.h"
 #include "common/str.h"
 #include "universe/resource.h"
 
 namespace Universe {
 
-class NoisePackerStream;
+class FadingStream;
 
-/** Plays the NoisePacker modules of the game. A module may hold several tunes */
+/** Plays the NoisePacker modules of the game, which may hold several tunes, or the tracks of the CD32 version instead */
 class Music {
 private:
 	Audio::Mixer *_mixer;
 	Audio::SoundHandle _handle;
-	NoisePackerStream *_stream;	// Belongs to the mixer, and only exists while the handle is active
-	int _tune;
+	FadingStream *_stream;	// Belongs to the mixer, and only exists while the handle is active
+	bool _fromCD;
+	int _tune;		// Of the floppy version
+	int _cdTune;	// Of the CD32 version
 	Common::String _fileName;
 
 	void fadeTo(int volume, bool atOnce);
+	bool start(const Executable &exe, int sceneNum, int tune, int cdTune);
+	bool startTrack(int cdTune, uint loops);
+	void startStream(Audio::AudioStream *stream, Audio::AudioStream *next);
+	bool playFile(const Executable &exe, const Common::String &name, int tune);
 
 public:
-	Music(Audio::Mixer *mixer) : _mixer(mixer), _stream(nullptr), _tune(-1) {}
+	Music(Audio::Mixer *mixer) : _mixer(mixer), _stream(nullptr), _fromCD(false), _tune(-1), _cdTune(-1) {}
 	~Music() { stop(); }
 
 	/** A tune starts silently and gets louder */
 	bool play(const Executable &exe, int sceneNum, int tune);
-	bool playFile(const Executable &exe, const Common::String &name, int tune);
+	/** The tune of a scene, or another one that was chosen for it if not 0 */
+	bool playScene(const Executable &exe, int sceneNum, int tune);
+	bool playStory(const Executable &exe, bool book);
 	/** The tune goes on, but gets quieter until nothing can be heard */
 	void fadeOut() { fadeTo(0, false); }
 	/** Get louder again, or have the full volume at once */
 	void fadeIn(bool atOnce = false);
 	void stop();
+	/** Play the tracks of the CD32 version, which have to be in the extra path or next to the files of the game */
+	void setFromCD(bool fromCD) { _fromCD = fromCD; }
+	bool isFromCD() const { return _fromCD; }
 	int current() const { return _tune; }
-	const Common::String &fileName() const { return _fileName; }
+	void sync(Common::Serializer &s, const Executable &exe, int sceneNum);
 };
 
 } // End of namespace Universe

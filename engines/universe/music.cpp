@@ -24,6 +24,7 @@
 #include "common/debug.h"
 #include "common/endian.h"
 #include "common/mutex.h"
+#include "common/ptr.h"
 #include "common/textconsole.h"
 #include "universe/music.h"
 
@@ -120,18 +121,27 @@ bool NoisePackerModule::loadTune(const ByteArray &data, int start, int loop) {
 }
 
 class NoisePackerStream : public Modules::ProtrackerStream {
+public:
+	NoisePackerStream(NoisePackerModule *module, int rate) : ProtrackerStream(rate, true) {
+		_module = module;
+		startPaula();
+	}
+};
+
+/** Starts silently and changes its volume slowly. Another stream may follow the first one */
+class FadingStream : public Audio::AudioStream {
 private:
+	Common::ScopedPtr<Audio::AudioStream> _stream, _next;
 	const int _stepSize;	// Samples until the volume changes again
 	int _stepLeft;
 	int _volume, _targetVolume;
 
 public:
-	enum { kFullVolume = 64, kVolumeStep = 2, kStepsPerSecond = 50, kChannels = 2 };
+	enum { kFullVolume = 64, kVolumeStep = 2, kStepsPerSecond = 50 };
 
-	NoisePackerStream(NoisePackerModule *module, int rate) : ProtrackerStream(rate, true),
-			_stepSize(rate / kStepsPerSecond * kChannels), _stepLeft(_stepSize), _volume(0), _targetVolume(kFullVolume) {
-		_module = module;
-		startPaula();
+	FadingStream(Audio::AudioStream *stream, Audio::AudioStream *next) : _stream(stream), _next(next),
+			_stepSize(stream->getRate() / kStepsPerSecond * (stream->isStereo() ? 2 : 1)), _stepLeft(_stepSize),
+			_volume(0), _targetVolume(kFullVolume) {
 	}
 
 	void fadeTo(int volume, bool atOnce) {
@@ -140,8 +150,17 @@ public:
 			_volume = volume;
 	}
 
+	bool isStereo() const override { return _stream->isStereo(); }
+	int getRate() const override { return _stream->getRate(); }
+	bool endOfData() const override { return _stream->endOfData() && !_next; }
+	bool endOfStream() const override { return _stream->endOfStream() && !_next; }
+
 	int readBuffer(int16 *buffer, const int numSamples) override {
-		const int result = ProtrackerStream::readBuffer(buffer, numSamples);
+		int result = MAX(_stream->readBuffer(buffer, numSamples), 0);
+		if (result < numSamples && _next && _stream->endOfStream()) {
+			_stream.reset(_next.release());
+			result += MAX(_stream->readBuffer(buffer + result, numSamples - result), 0);
+		}
 		if (_volume == kFullVolume && _targetVolume == kFullVolume)
 			return result;
 		for (int i = 0; i < result; ++i) {
@@ -155,14 +174,158 @@ public:
 	}
 };
 
+// The CD32 version has fewer tunes with other numbers. These tables are from its program
+static const int8 kCDTracks[] = {
+	-1, -1, -1, 10, 3, 2, 4, 12, 5, 14, 5, 6, 3, 11, 16, 14,
+	18, 13, 13, 19, 14, 8, 20, 17, 7, 9, 21, -1, -1, 22, 11, 23,
+	15, 24, 24, 15, -1, 24, 8
+};
+
+static const int8 kCDSceneTunes[] = {
+	5, 5, 6, 6, 15, 17, 6, 17, -1, 11, 12, 31, -1, 16, 25, 6,
+	6, 6, 8, 9, 14, 19, 10, 10, 14, 10, 10, 21, 10, 10, 18, -1,
+	21, 21, 21, 22, -1, -1, 29, 14, 15, 24, 6, 17, 7, 11, 12, 11,
+	12, 12, 15, 25, -1, -1, -1, 16, 25, 23
+};
+
+enum {
+	kGoOn = -1,			// The tune before this one is still played
+	kLikeScene = -2,	// The one that belongs to the scene
+	kCDTitle = 3,
+	kCDWarning = 37,
+	kCDAfterWarning = 16,
+	kCDBook = 23
+};
+
+/** What the CD32 version plays when the floppy version starts a tune, or chooses it for a whole scene */
+static const struct {
+	int8 tune, started, forScene;
+} kCDTunes[] = {
+	{ 3, 17, 16 }, { 4, kGoOn, 17 }, { 6, 6, kGoOn }, { 8, kGoOn, 17 }, { 9, kGoOn, 17 },
+	{ 11, 25, kGoOn }, { 15, 17, kGoOn }, { 17, 17, kGoOn }, { 24, 10, kGoOn }, { 25, kGoOn, 17 },
+	{ 27, 35, 35 }, { 28, 36, kGoOn }, { 29, kCDWarning, kGoOn }, { 31, kCDWarning, kGoOn }, { 33, 18, kGoOn },
+	{ 35, 12, kLikeScene }, { 36, kGoOn, 12 }, { 39, kGoOn, 22 }, { 45, kGoOn, kLikeScene }, { 46, kGoOn, 17 },
+	{ 52, 34, kGoOn }, { 54, 13, 13 }, { 58, 7, kGoOn }, { 59, 26, kGoOn }, { 60, kGoOn, 16 },
+	{ 62, 31, kGoOn }, { 63, 31, kGoOn }, { 71, kCDTitle, kGoOn }, { 74, 26, kGoOn }, { 75, kGoOn, 16 }
+};
+
+static int cdTuneOfScene(int sceneNum) {
+	return sceneNum >= 1 && sceneNum <= ARRAYSIZE(kCDSceneTunes) ? kCDSceneTunes[sceneNum - 1] : (int)kGoOn;
+}
+
+static int cdTuneFor(int sceneNum, int tune, bool forScene) {
+	enum { kArcway = 17, kArcwayTune = 8 };
+	if (forScene && sceneNum == kArcway && tune == kArcwayTune)
+		return 16;
+	for (uint i = 0; i < ARRAYSIZE(kCDTunes); ++i) {
+		if (kCDTunes[i].tune == tune) {
+			const int result = forScene ? kCDTunes[i].forScene : kCDTunes[i].started;
+			return result == kLikeScene ? cdTuneOfScene(sceneNum) : result;
+		}
+	}
+	return kGoOn;
+}
+
+/** The original leaves the last seconds out. On its CD, the next track can already be heard there */
+static Audio::AudioStream *openTrack(int cdTune, uint loops) {
+	enum { kUnusedTime = 4000 };
+	const int track = cdTune >= 0 && cdTune < ARRAYSIZE(kCDTracks) ? kCDTracks[cdTune] : -1;
+	if (track < 0)
+		return nullptr;
+	Audio::SeekableAudioStream *stream = Audio::SeekableAudioStream::openStreamFile(Common::Path(Common::String::format("track%02d", track)));
+	if (!stream)
+		stream = Audio::SeekableAudioStream::openStreamFile(Common::Path(Common::String::format("track%d", track)));
+	if (!stream) {
+		warning("CD track %d is missing", track);
+		return nullptr;
+	}
+	debug(1, "CD track %d", track);
+	const int length = stream->getLength().msecs();
+	return Audio::makeLoopingAudioStream(stream, Audio::Timestamp(0, 1000),
+		Audio::Timestamp(length > 2 * kUnusedTime ? length - kUnusedTime : length, 1000), loops);
+}
+
+bool Music::playScene(const Executable &exe, int sceneNum, int tune) {
+	const uint32 kSceneTunes = 0xf1d4;
+	const int cdTune = tune ? cdTuneFor(sceneNum, tune, true) : cdTuneOfScene(sceneNum);
+	if (!tune)
+		tune = (int16)exe.word(kSceneTunes + (sceneNum - 1) * 2);
+	return start(exe, sceneNum, tune, cdTune);
+}
+
 bool Music::play(const Executable &exe, int sceneNum, int tune) {
+	return start(exe, sceneNum, tune, cdTuneFor(sceneNum, tune, false));
+}
+
+bool Music::playStory(const Executable &exe, bool book) {
+	const int kTune = 71;
+	const int cdTune = book ? kCDBook : kCDTitle;
+	if (_fromCD && startTrack(cdTune, book ? 0 : 1)) {
+		_tune = kTune;
+		return true;
+	}
+	return playFile(exe, "TITLE.NP", kTune);
+}
+
+/** Both kinds of music are remembered, as the player may choose the other one before going on with a saved game */
+bool Music::start(const Executable &exe, int sceneNum, int tune, int cdTune) {
 	const uint32 kFileNames = 0xf248, kSceneFiles = 0xf294;
+	if (_fromCD ? cdTune < 0 : tune < 0)
+		fadeIn();
 
 	// Scenes without a file of their own go on with the last one
-	const int16 file = exe.word(kSceneFiles + (sceneNum - 1) * 2);
-	Common::String name = file >= 0 ? exe.string(exe.dword(kFileNames + file * 4) + 1) : _fileName;
-	name.toUppercase();
-	return playFile(exe, name, tune);
+	Common::String name = _fileName;
+	if (tune >= 0) {
+		const int16 file = exe.word(kSceneFiles + (sceneNum - 1) * 2);
+		if (file >= 0)
+			name = exe.string(exe.dword(kFileNames + file * 4) + 1);
+		name.toUppercase();
+	}
+	if (!_fromCD) {
+		const bool result = tune < 0 || playFile(exe, name, tune);
+		if (cdTune >= 0)
+			_cdTune = cdTune == kCDWarning ? (int)kCDAfterWarning : cdTune;
+		return result;
+	}
+
+	const bool result = cdTune < 0 || startTrack(cdTune, 0);
+	if (tune >= 0) {
+		_tune = tune;
+		_fileName = name;
+	}
+	return result;
+}
+
+bool Music::startTrack(int cdTune, uint loops) {
+	if (cdTune == _cdTune && _mixer->isSoundHandleActive(_handle)) {
+		fadeIn();
+		return true;
+	}
+	if (kCDTracks[cdTune] < 0) {
+		fadeIn();
+		return true;
+	}
+
+	const bool warningTune = cdTune == kCDWarning;
+	Audio::AudioStream *stream = openTrack(cdTune, warningTune ? 1 : loops);
+	if (!stream)
+		return false;
+	Audio::AudioStream *next = warningTune ? openTrack(kCDAfterWarning, 0) : nullptr;
+	if (next && (next->getRate() != stream->getRate() || next->isStereo() != stream->isStereo())) {
+		delete next;
+		next = nullptr;
+	}
+	const int tune = _tune;
+	stop();
+	_tune = tune;
+	startStream(stream, next);
+	_cdTune = warningTune ? (int)kCDAfterWarning : cdTune;
+	return true;
+}
+
+void Music::startStream(Audio::AudioStream *stream, Audio::AudioStream *next) {
+	_stream = new FadingStream(stream, next);
+	_mixer->playStream(Audio::Mixer::kMusicSoundType, &_handle, _stream);
 }
 
 bool Music::playFile(const Executable &exe, const Common::String &name, int tune) {
@@ -173,7 +336,9 @@ bool Music::playFile(const Executable &exe, const Common::String &name, int tune
 		fadeIn();
 		return true;
 	}
+	const int cdTune = _cdTune;
 	stop();
+	_cdTune = cdTune;
 	_fileName = name;
 
 	// The tables hold offsets into a list of words; loops point one entry early
@@ -187,10 +352,34 @@ bool Music::playFile(const Executable &exe, const Common::String &name, int tune
 		delete module;
 		return false;
 	}
-	_stream = new NoisePackerStream(module, _mixer->getOutputRate());
-	_mixer->playStream(Audio::Mixer::kMusicSoundType, &_handle, _stream);
+	startStream(new NoisePackerStream(module, _mixer->getOutputRate()), nullptr);
 	_tune = tune;
 	return true;
+}
+
+void Music::sync(Common::Serializer &s, const Executable &exe, int sceneNum) {
+	int16 tune = _tune, cdTune = _cdTune;
+	Common::String file = _fileName;
+	s.syncAsSint16LE(tune);
+	s.syncString(file);
+	if (s.isLoading())
+		cdTune = cdTuneOfScene(sceneNum);
+	s.syncAsSint16LE(cdTune, 4);
+	if (!s.isLoading() || s.err())
+		return;
+
+	stop();
+	if (cdTune >= ARRAYSIZE(kCDTracks))
+		cdTune = -1;
+	if (!_fromCD) {
+		if (tune >= 0)
+			playFile(exe, file, tune);
+	} else if (cdTune >= 0) {
+		startTrack(cdTune, 0);
+	}
+	_tune = tune;
+	_fileName = file;
+	_cdTune = cdTune;
 }
 
 void Music::fadeTo(int volume, bool atOnce) {
@@ -200,13 +389,13 @@ void Music::fadeTo(int volume, bool atOnce) {
 }
 
 void Music::fadeIn(bool atOnce) {
-	fadeTo(NoisePackerStream::kFullVolume, atOnce);
+	fadeTo(FadingStream::kFullVolume, atOnce);
 }
 
 void Music::stop() {
 	_mixer->stopHandle(_handle);
 	_stream = nullptr;
-	_tune = -1;
+	_tune = _cdTune = -1;
 }
 
 } // End of namespace Universe

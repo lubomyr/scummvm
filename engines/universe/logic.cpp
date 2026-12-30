@@ -3120,7 +3120,9 @@ private:
 			_vm->_interface.talk(_vm->getVar(kVarDialogPos));
 			return;
 		}
-		_vm->_music.stop();
+		// The CD32 version has a track that goes on during all of it
+		if (!_vm->_music.isFromCD())
+			_vm->_music.stop();
 		_vm->playMusic(62 + _vm->getRandomNumber(1));
 		_vm->setVar(kVarDelay, _vm->getRandomNumber(31) + 8);
 		_vm->setVarLong(kVarDelayedCall, kChatter);
