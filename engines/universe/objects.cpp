@@ -373,13 +373,15 @@ void ObjectManager::draw(const Object &obj) {
 	if (!frame || obj.hasFlag(Object::kHidden))
 		return;
 
-	int left = obj.get(Object::kX);
+	const int left = obj.get(Object::kX);
 	const int top = obj.get(Object::kY) + frame->yOffset;
-	// The outline of the invisible hero trembles
-	if (obj.hasFlag(Object::kShadow) && (_vm->getVar(kVarInvisible) & 0x200))
-		++left;
+	// One can see through the invisible hero, but what is behind him trembles
+	const bool invisible = &obj == &hero() && obj.hasFlag(Object::kShadow);
+	if (invisible && !(_vm->getVar(kVarInvisible) & 0x200))
+		return;
 	for (int y = MAX(0, -top); y < frame->height && top + y < kScreenHeight; ++y) {
-		for (int x = MAX(0, -left); x < frame->width && left + x < kScreenWidth; ++x) {
+		// From right to left, as the invisible hero moves the picture behind him to the right
+		for (int x = MIN<int>(frame->width, kScreenWidth - left) - 1; x >= MAX(0, -left); --x) {
 			byte color = frame->pixels[y * frame->width + x];
 			const int dst = (top + y) * kScreenWidth + left + x;
 			if (color == kTransparent) {
@@ -390,7 +392,9 @@ void ObjectManager::draw(const Object &obj) {
 			if (obj.hasFlag(Object::kBehindFar) && _vm->_background._farMask[dst])
 				continue;
 
-			if (obj.hasFlag(Object::kShadow))
+			if (invisible)
+				_vm->_canvas[dst] = _vm->_canvas[left + x > 0 ? dst - 1 : dst];
+			else if (obj.hasFlag(Object::kShadow))
 				_vm->_canvas[dst] |= 32;
 			else if (obj.hasFlag(Object::kSilhouette))
 				_vm->_canvas[dst] = 24;
