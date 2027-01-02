@@ -24,6 +24,7 @@
 #include "common/ptr.h"
 #include "common/system.h"
 
+#include "universe/dosstory.h"
 #include "universe/story.h"
 #include "universe/universe.h"
 
@@ -88,8 +89,10 @@ void UniverseEngine::showEpilogue() {
 	_music.stop();
 	_brightness = kFullBrightness;
 	setVarByte(kVarCursorHidden, 0xff);
-	// The DOS version has other files for it, which are not supported yet
-	if (!isDOS()) {
+	if (isDOS()) {
+		Common::ScopedPtr<DosStory> story(new DosStory(this));
+		story->showEpilogue(_gameDescription->language);
+	} else {
 		Common::ScopedPtr<Story> story(new Story(this));
 		story->showEpilogue(_gameDescription->language);
 	}

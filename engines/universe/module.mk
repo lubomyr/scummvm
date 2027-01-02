@@ -6,6 +6,7 @@ MODULE_OBJS = \
 	console.o \
 	dos.o \
 	dosgraphics.o \
+	dosstory.o \
 	ending.o \
 	graphics.o \
 	interface.o \

@@ -276,7 +276,7 @@ bool DosGraphics::loadHero(bool suit, SpriteBank &sprites) {
 	return true;
 }
 
-bool DosGraphics::loadPictures(const Common::String &name, Common::Array<Frame> &pictures) {
+bool DosGraphics::loadPictures(const Common::String &name, Common::Array<Frame> &pictures, byte lastColor) {
 	enum { kEntrySize = 6 };
 	pictures.clear();
 	if (name.hasSuffixIgnoreCase(".MCV")) {
@@ -286,7 +286,7 @@ bool DosGraphics::loadPictures(const Common::String &name, Common::Array<Frame> 
 		getShapes(frames, pictures);
 		for (uint i = 0; i < frames.size(); ++i) {
 			for (uint p = 0; p < frames[i].pixels.size(); ++p)
-				pictures[i].pixels[p] = frames[i].pixels[p];
+				pictures[i].pixels[p] = frames[i].pixels[p] == kTransparent ? lastColor : frames[i].pixels[p];
 		}
 		return true;
 	}
@@ -310,7 +310,15 @@ bool DosGraphics::loadPictures(const Common::String &name, Common::Array<Frame> 
 	return true;
 }
 
-bool DosGraphics::loadPicture(const Common::String &name, byte *pixels) {
+void DosGraphics::setColors(const byte *colors, const Graphics::PixelFormat &format) {
+	for (int i = 0; i < kColors; ++i) {
+		const byte *const rgb = colors + i * 3;
+		_palette[i] = format.RGBToColor(rgb[0] * 255 / 63, rgb[1] * 255 / 63, rgb[2] * 255 / 63);
+		_darkPalette[i] = format.RGBToColor(rgb[0] * 127 / 63, rgb[1] * 127 / 63, rgb[2] * 127 / 63);
+	}
+}
+
+bool DosGraphics::loadPicture(const Common::String &name, byte *pixels, byte *colors) {
 	const ByteArray data = _archive.read(name);
 	if (data.empty())
 		return false;
@@ -323,6 +331,11 @@ bool DosGraphics::loadPicture(const Common::String &name, byte *pixels) {
 		return false;
 	for (int y = 0; y < kScreenHeight; ++y)
 		memcpy(pixels + y * kScreenWidth, surface->getBasePtr(0, y), kScreenWidth);
+	if (colors) {
+		const Graphics::Palette &palette = decoder.getPalette();
+		memset(colors, 0, kColors * 3);
+		memcpy(colors, palette.data(), MIN<int>(palette.size(), kColors) * 3);
+	}
 	return true;
 }
 

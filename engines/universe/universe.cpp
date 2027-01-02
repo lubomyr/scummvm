@@ -30,6 +30,7 @@
 #include "image/bmp.h"
 #include "universe/console.h"
 #include "universe/detection.h"
+#include "universe/dosstory.h"
 #include "universe/story.h"
 #include "universe/universe.h"
 
@@ -1070,10 +1071,15 @@ Common::Error UniverseEngine::run() {
 		return Common::kNoError;
 	}
 	const int slot = ConfMan.hasKey("save_slot") ? ConfMan.getInt("save_slot") : -1;
-	if (slot < 0 && !ConfMan.hasKey("boot_param") && !isDOS()) {
-		Common::ScopedPtr<Story> story(new Story(this));
+	if (slot < 0 && !ConfMan.hasKey("boot_param")) {
 		setVarByte(kVarCursorHidden, 0xff);
-		story->showIntro(_gameDescription->language);
+		if (isDOS()) {
+			Common::ScopedPtr<DosStory> story(new DosStory(this));
+			story->showIntro(_gameDescription->language);
+		} else {
+			Common::ScopedPtr<Story> story(new Story(this));
+			story->showIntro(_gameDescription->language);
+		}
 		setVarByte(kVarCursorHidden, 0);
 	}
 	if ((slot < 0 || loadGameState(slot).getCode() != Common::kNoError) && !loadScene(first) && !loadScene(kFirstScene))

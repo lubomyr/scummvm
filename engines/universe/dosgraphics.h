@@ -135,10 +135,12 @@ public:
 	/** A part of the file of the scene */
 	ByteArray sceneData(uint32 pos, uint32 size) const;
 
-	/** A picture of the whole screen */
-	bool loadPicture(const Common::String &name, byte *pixels);
-	/** Pictures of the panel. They do not use the last color, which is transparent */
-	bool loadPictures(const Common::String &name, Common::Array<Frame> &pictures);
+	/** A picture of the whole screen, and its 256 colors with 8 bits if they are needed */
+	bool loadPicture(const Common::String &name, byte *pixels, byte *colors = nullptr);
+	/** Use 256 colors with 6 bits */
+	void setColors(const byte *colors, const Graphics::PixelFormat &format);
+	/** Separate pictures. The last color is transparent in the result, so those with it need another one in its place */
+	bool loadPictures(const Common::String &name, Common::Array<Frame> &pictures, byte lastColor = kTransparent);
 
 	/** Show a picture of a moving part of the background */
 	void animate(uint32 pos, uint picture, Background &background) const;
