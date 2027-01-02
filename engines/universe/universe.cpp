@@ -465,6 +465,9 @@ bool UniverseEngine::loadScene(int num) {
 	spawnItems();
 	_objects.addObstacles();
 
+	if (isDOS())
+		_walker.moveToFloor();
+
 	// Entrances may start a small scene of their own
 	const uint32 entranceRoutine = readLong(_scene.headerLong(0x5a) + getVar(kVarEntrance) * 12 + 8);
 	if (_objects.hero().active() && entranceRoutine)

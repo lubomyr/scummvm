@@ -71,6 +71,8 @@ void useFloppyLayout(ByteArray &data, CD32Data type, int sceneNum = 0);
  * These return them like the floppy version has them, or an empty array if the data do not fit.
  */
 ByteArray translateDosProgram(const ByteArray &data);
+/** The height of the hero at a depth, for the position of his feet */
+int dosHeroHeight(int depth);
 ByteArray translateDosScene(const ByteArray &data, int num);
 /** The list of background animations, for the given address. It has no pictures */
 ByteArray makeDosAnimations(int num, uint32 pos, uint32 base);

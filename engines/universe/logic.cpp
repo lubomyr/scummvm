@@ -32,6 +32,15 @@ namespace Universe {
 /** Asteroids around the start */
 class Scene1 : public SceneLogic {
 private:
+	/** Move the center. His way is at other depths in the DOS version, where he has to stay at the same place */
+	void changePerspective(int centerY, int offset) {
+		const int depth = _vm->getVar(kVarHeroDepth), rest = _vm->getVar(kVarPerspectiveDistance) - depth;
+		if (_vm->isDOS() && rest > 0)
+			offset = (_vm->getVar(kVarPerspectiveY) - centerY) * depth / rest;
+		_vm->setVar(kVarPerspectiveY, centerY);
+		_vm->setVar(kVarHeroY, _vm->getVar(kVarHeroY) + offset);
+	}
+
 	// Memory of the scene
 	enum {
 		kRideX = 0x78512,		// Distance to the middle of the asteroid, or kNotRiding
@@ -232,8 +241,7 @@ public:
 			_vm->queueSpeech(6, 0x78c54);
 			return true;
 		case 0x7831e:	// Boris walks into the cave
-			_vm->setVar(kVarPerspectiveY, 0);
-			_vm->setVar(kVarHeroY, _vm->getVar(kVarHeroY) + 64);
+			changePerspective(0, 64);
 			_vm->setVar(kVarScaleDepth, -1);
 			_vm->setVarByte(kVarOnWaypoints, 0xff);
 			_vm->setVarByte(kVarInputBlocked, 0xff);
@@ -251,8 +259,7 @@ public:
 			return true;
 		case 0x78382:	// He is outside
 			_vm->setVarByte(kVarInputBlocked, 0);
-			_vm->setVar(kVarPerspectiveY, 64);
-			_vm->setVar(kVarHeroY, _vm->getVar(kVarHeroY) - 64);
+			changePerspective(64, -64);
 			_vm->_interface.runAction(5);
 			return true;
 		case 0x783a0:

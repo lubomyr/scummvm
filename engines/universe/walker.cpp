@@ -54,12 +54,29 @@ void Walker::reset() {
 	_running = _keepRunning = false;
 	_blocked = _walking = _turnLeft = false;
 	_targetBlocked = false;
-	_exitClicked = _exactRoute = false;
+	_exitClicked = _exactRoute = _squeezing = false;
 	_waitCount = 0;
 	_turn = _stuckCount = 0;
 	_turnDelay = 0;
 	_walkPhase = 0;
 	_frames = 0;
+}
+
+void Walker::moveToFloor() {
+	enum { kReach = 6 };
+	_vm->_objects.updateHero();
+	const Common::Point pos = heroPos();
+	const int distance = _vm->getVar(kVarPerspectiveDistance), rest = distance - _vm->getVar(kVarHeroDepth);
+	if (!_vm->_objects.hero().active() || pos.x < 0 || pos.x >= kScreenWidth || rest <= 0)
+		return;
+	for (int i = 0; i <= kReach * 2; ++i) {
+		const int offset = (i & 1) ? (i + 1) / 2 : -i / 2, y = pos.y + offset;
+		if (y < 0 || y >= kScreenHeight || isBlocked(Common::Point(pos.x, y)))
+			continue;
+		const int exact = offset * distance;
+		_vm->setVar(kVarHeroY, _vm->getVar(kVarHeroY) + (exact + (exact > 0 ? rest - 1 : exact < 0 ? 1 - rest : 0)) / rest);
+		return;
+	}
 }
 
 void Walker::stop() {
@@ -78,6 +95,9 @@ Common::Point Walker::heroFeet() const {
 
 bool Walker::isBlocked(const Common::Point &pos) const {
 	if (pos.x < 0 || pos.x >= kScreenWidth || pos.y < 0)
+		return false;
+	// Waypoints may lead through places without a mask in the DOS version
+	if (_vm->isDOS() && _vm->getVarLong(kVarWaypoints))
 		return false;
 	return _vm->_background._walkMask[MIN<int>(pos.y, kScreenHeight - 1) * kScreenWidth + pos.x] != 0;
 }
@@ -157,7 +177,7 @@ void Walker::setTarget(const Common::Point &target, int clickY) {
 	_running = _keepRunning = cell == _lastCell;
 	_lastCell = cell;
 	_needRoute = true;
-	_exactRoute = false;
+	_exactRoute = _squeezing = false;
 	startWaypoints(clickY);
 }
 
@@ -374,8 +394,19 @@ bool Walker::findExactRoute() {
 	}
 	_route.push_back(_target);
 	_routePos = 0;
-	_needRoute = _ignoreMask = false;
+	_needRoute = _ignoreMask = _squeezing = false;
 	_following = _finalRoute = _exactRoute = true;
+	return true;
+}
+
+/**
+ * The hero cannot go in every direction, and may touch the edge of a narrow
+ * place because of that. An exact route is free, so that he can just follow it.
+ */
+bool Walker::squeezeThrough() {
+	if (!_exactRoute || _squeezing)
+		return false;
+	_squeezing = true;
 	return true;
 }
 
@@ -471,7 +502,7 @@ void Walker::followRoute() {
 	} else if (++_waitCount > kWaitLimit) {
 		_waitCount = 0;
 		_blocked = false;
-		if (_exactRoute || !findExactRoute())
+		if (!squeezeThrough() && (_exactRoute || !findExactRoute()))
 			stopRoute();
 		return;
 	}
@@ -532,7 +563,7 @@ void Walker::followRoute() {
 				_stuckCount = 0;
 			} else if (++_stuckCount >= 8) {
 				_stuckCount = 0;
-				if (!_exactRoute && findExactRoute()) {
+				if (squeezeThrough() || (!_exactRoute && findExactRoute())) {
 					_blocked = false;
 					_turn = 0;
 					return;
@@ -609,7 +640,7 @@ void Walker::step(Object &hero, int direction) {
 	_vm->setVarLong(kVarHeroX, x);
 	_vm->setVarLong(kVarHeroDepth, depth);
 
-	_blocked = heroBlocked();
+	_blocked = heroBlocked() && !(_squeezing && _following);
 	if (_blocked) {
 		_vm->setVarLong(kVarHeroX, oldX);
 		_vm->setVarLong(kVarHeroDepth, oldDepth);

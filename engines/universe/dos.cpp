@@ -111,9 +111,101 @@ static const DosSceneData *findDosScene(int num) {
 	return nullptr;
 }
 
+// Ways of the hero that differ: scene, position in the DOS file, position in the result, number of points
+static const uint16 kDosWaypoints[][4] = {
+	{ 1, 0x226d, 0xc62, 5 }, { 1, 0x2285, 0xc84, 5 }, { 2, 0x1106, 0x956, 4 }, { 2, 0x1118, 0x968, 2 }
+};
+
+// Falls and climbs that differ: scene, position of the first step in the DOS file, position of the list in the
+// result, number of steps to leave out. The falls begin higher and are three steps longer than there is room for
+static const uint16 kDosPaths[][4] = {
+	{ 1, 0x21e1, 0xbce, 3 }, { 2, 0x104c, 0x88c, 3 }, { 16, 0x3d49, 0x1c8a, 0 }, { 16, 0x3dad, 0x1cf2, 0 }
+};
+
+/** The hero comes in at other places than on the Amiga, as the pictures and masks are not quite the same */
+static void placeEntrances(const ByteArray &data, ByteArray &scene, int num) {
+	enum {
+		kDosPerspective = 0x3a, kDosEntrances = 0x48, kDosEntranceSize = 10,
+		kPerspective = 0x46, kEntrances = 0x5a, kEntranceSize = 12,
+		kHeroHeight = 48, kMaxDepth = 127
+	};
+	if (data.size() < kDosEntrances + 2)
+		return;
+	// Center, distance and bias
+	for (int i = 0; i < 6; i += 2)
+		WRITE_BE_UINT16(&scene[kPerspective + i], READ_LE_UINT16(&data[kDosPerspective + i]));
+	const int bias = (int16)READ_BE_UINT16(&scene[kPerspective + 4]);
+
+	const uint32 address = READ_BE_UINT32(&scene[kEntrances]);
+	uint32 from = READ_LE_UINT16(&data[kDosEntrances]), to = address - kSceneBase;
+	if (address > kSceneBase && from) {
+		for (; from + kDosEntranceSize <= data.size() && to + kEntranceSize <= scene.size(); from += kDosEntranceSize, to += kEntranceSize) {
+			const int x = (int16)READ_LE_UINT16(&data[from]), y = (int16)READ_LE_UINT16(&data[from + 2]);
+			const int depth = READ_LE_UINT16(&data[from + 4]), direction = READ_LE_UINT16(&data[from + 6]);
+			// There is no mark at the end of the list
+			const uint32 routine = READ_BE_UINT32(&scene[to + 8]);
+			if (ABS(x) > 1000 || ABS(y) > 400 || depth > kMaxDepth || direction > 7
+					|| (routine && (routine < kSceneBase || routine >= kSceneBase + scene.size())))
+				break;
+			// The feet are as far below the position as he is tall there, but always 48 lines on the Amiga
+			WRITE_BE_UINT16(&scene[to], x);
+			WRITE_BE_UINT16(&scene[to + 2], y + dosHeroHeight(depth + bias) - kHeroHeight);
+			WRITE_BE_UINT16(&scene[to + 4], depth);
+			WRITE_BE_UINT16(&scene[to + 6], direction);
+		}
+	}
+
+	for (int i = 0; i < ARRAYSIZE(kDosWaypoints); ++i) {
+		const uint16 *const way = kDosWaypoints[i];
+		if (way[0] != num || way[1] + way[3] * 4u > data.size())
+			continue;
+		// What is after the last point stays the same, but moves with it
+		uint32 end = way[2];
+		while (end + 10 < scene.size() && !(scene[end] & 0x80))
+			end += 4;
+		byte after[6];
+		memcpy(after, &scene[end], sizeof(after));
+		for (int word = 0; word < way[3] * 2; ++word)
+			WRITE_BE_UINT16(&scene[way[2] + word * 2], READ_LE_UINT16(&data[way[1] + word * 2]));
+		memcpy(&scene[way[2] + way[3] * 4], after, READ_BE_UINT16(after) == 0xffff ? 2 : sizeof(after));
+	}
+
+	for (int i = 0; i < ARRAYSIZE(kDosPaths); ++i) {
+		const uint16 *const path = kDosPaths[i];
+		if (path[0] != num || path[2] + 4u > scene.size())
+			continue;
+		const uint32 steps = READ_BE_UINT32(&scene[path[2]]) - kSceneBase;
+		if (steps + 2 > scene.size())
+			continue;
+		const uint32 size = READ_BE_UINT16(&scene[steps]);
+		if (steps + 2 + size > scene.size() || path[1] + path[3] * 2 + size > data.size())
+			continue;
+		// The first step also goes as far as those that are left out
+		int distance = 0;
+		for (uint32 word = 0; word < path[3] + size / 2; ++word) {
+			distance += (int16)READ_LE_UINT16(&data[path[1] + word * 2]);
+			if (word >= path[3]) {
+				WRITE_BE_UINT16(&scene[steps + 2 + (word - path[3]) * 2], distance);
+				distance = 0;
+			}
+		}
+	}
+}
+
+int dosHeroHeight(int depth) {
+	// The last two lines are left out
+	const int level = CLIP(depth, 0, 127) >> 2, height = level ? 49 - (level * 3 + 1) / 2 : 48;
+	return MAX(height - 2, 0) * 256 / 48 * 48 / 256;
+}
+
 ByteArray translateDosScene(const ByteArray &data, int num) {
 	const DosSceneData *scene = findDosScene(num);
-	return scene && !data.empty() ? translate(scene->code, scene->codeSize, data, scene->size, kSceneBase) : ByteArray();
+	if (!scene || data.empty())
+		return ByteArray();
+	ByteArray result = translate(scene->code, scene->codeSize, data, scene->size, kSceneBase);
+	if (!result.empty())
+		placeEntrances(data, result, num);
+	return result;
 }
 
 // Lists of animations besides the first ones of the scenes, by their positions on the Amiga. The words are the same

@@ -57,6 +57,7 @@ private:
 	Common::Point _waitPos;		// To notice that the hero does not get on
 	int _waitCount;
 	bool _exactRoute;		// The route is not from the original algorithm
+	bool _squeezing;		// Follow an exact route through a narrow place
 	bool _exitClicked;
 	Common::Rect _clickedExit;
 	bool _targetBlocked;
@@ -89,6 +90,7 @@ private:
 	int narrowness(const Common::Point &pos) const;
 	bool isLineFree(const Common::Point &from, const Common::Point &to, int allowed) const;
 	bool findExactRoute();
+	bool squeezeThrough();
 	void setRoute(const Common::Point &point, bool ignoreMask, bool finalRoute);
 	Common::Array<Common::Point> followObstacle(int angle) const;
 	void followRoute();
@@ -104,6 +106,8 @@ public:
 
 	/** Forget everything about the last scene */
 	void reset();
+	/** Some entrances of the DOS version are a few lines away from where the hero can walk */
+	void moveToFloor();
 	/** Forget the route, but not the direction */
 	void stop();
 	void click(const Common::Point &pos) { _click = pos; _clicked = true; }
