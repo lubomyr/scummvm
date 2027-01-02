@@ -3508,7 +3508,7 @@ public:
 	}
 };
 
-/** Only the CD32 version shows it: The liner leaves the station. The stars turn like above */
+/** Not in the floppy version: The liner leaves the station. The stars turn like above */
 class Scene38 : public SceneLogic {
 private:
 	TurningStars _stars;
@@ -3541,7 +3541,7 @@ public:
 	}
 };
 
-/** Only the CD32 version shows it: The way from the Colossus down to Koros */
+/** Not in the floppy version: The way from the Colossus down to Koros */
 class Scene56 : public SceneLogic {
 public:
 	Scene56(UniverseEngine *vm) : SceneLogic(vm) {}
@@ -5506,8 +5506,8 @@ public:
 			_vm->queueSpeech(87, 0x7851a);
 			callLater(10, kFlyAway);
 			return true;
-		case kFlyAway:	// The CD32 version shows the liner first
-			_vm->changeScene(_vm->isCD32() ? 38 : 40, 0);
+		case kFlyAway:	// The floppy version does not show the liner first
+			_vm->changeScene(_vm->hasFlights() ? 38 : 40, 0);
 			return true;
 		default:
 			return false;
@@ -8510,8 +8510,8 @@ public:
 			updateRebel(*obj);
 			return true;
 
-		case 0x783f2:	// Down to the planet. The CD32 version shows the way
-			_vm->changeScene(_vm->isCD32() ? 56 : 26, 0);
+		case 0x783f2:	// Down to the planet. The floppy version does not show the way
+			_vm->changeScene(_vm->hasFlights() ? 56 : 26, 0);
 			return true;
 		default:
 			return false;

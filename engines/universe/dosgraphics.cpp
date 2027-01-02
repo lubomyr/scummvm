@@ -399,7 +399,8 @@ static const struct {
 	{ 42, 23276, 0, "CABIN.MCV", true },
 	{ 44, 16548, 0, "SHIP.MCV", false }, { 44, 30122, 0, "SHIP2.MCV", false },
 	{ 46, 75612, 0, "CRAWLERR.MCV", false }, { 46, 75612, 1, "CRAWR.MCV", false },
-	{ 55, 31344, 0, "TRACT1.MCV", false }, { 55, 31344, 0, "TRACT2.MCV", false }
+	{ 55, 31344, 0, "TRACT1.MCV", false }, { 55, 31344, 0, "TRACT2.MCV", false },
+	{ 56, 32782, 0, "SHIP56.MCV", false }
 };
 
 ByteArray DosGraphics::sceneData(uint32 pos, uint32 size) const {

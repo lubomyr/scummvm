@@ -126,6 +126,7 @@ static const uint16 kDosFortress[] = { 46, 2, 5, 32, 63, 0, 5, 2712, 2, 4, 0, 63
 static const uint16 kDosFlight[] = { 18, 3, 4, 0, 0, 0, 27 };
 static const uint16 kDosExplosion[] = { 18, 3, 3, 0, 0, 0, 29 };
 static const uint16 kDosCrawler[] = { 32, 4, 4, 0, 0, 0, 4, 1764, 4, 4, 0, 0, 0, 6 };
+static const uint16 kDosLanding[] = { 18, 4, 4, 0, 0, 0, 54 };	// As fast as in the CD32 version
 static const uint16 kDosTractorBeam[] = { 18, 2, 4, 0, 0, 0, 43 };
 
 static const struct {
@@ -137,7 +138,7 @@ static const struct {
 	{ 17, 44718, kDosFourPictures3, 1 }, { 19, 86338, kDosFourPictures4, 1 }, { 21, 42688, kDosFourPictures4, 1 },
 	{ 29, 60024, kDosVision, 1 }, { 31, 162076, kDosLizard, 1 }, { 33, 40024, kDosFortress, 3 },
 	{ 37, 21060, kDosFlight, 1 }, { 42, 23276, kDosFourPictures3, 1 }, { 44, 16548, kDosExplosion, 1 },
-	{ 44, 30122, kDosExplosion, 1 }, { 46, 75612, kDosCrawler, 2 }, { 55, 31344, kDosTractorBeam, 1 }
+	{ 44, 30122, kDosExplosion, 1 }, { 46, 75612, kDosCrawler, 2 }, { 55, 31344, kDosTractorBeam, 1 }, { 56, 32782, kDosLanding, 1 }
 };
 
 ByteArray makeDosAnimations(int num, uint32 pos, uint32 base) {

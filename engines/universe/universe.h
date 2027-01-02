@@ -233,6 +233,8 @@ public:
 	const Executable &executable() const { return _exe; }
 	bool isDOS() const { return _gameDescription->platform == Common::kPlatformDOS; }
 	bool isCD32() const { return _gameDescription->platform == Common::kPlatformAmiga && _gameDescription->extra; }
+	/** Two flights that the floppy version does not show. The DOS version has their files, but its program never uses them */
+	bool hasFlights() const { return isCD32() || isDOS(); }
 	int sceneNum() const { return _sceneNum; }
 	bool loadScene(int num);
 
