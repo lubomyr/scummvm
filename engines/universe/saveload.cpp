@@ -135,6 +135,12 @@ bool UniverseEngine::syncState(Common::Serializer &s) {
 	// Saved games only contain what has changed in them
 	if (s.isLoading())
 		_logic->restoreAnimations();
+	if (isDOS()) {
+		s.syncAsUint32LE(_animationsPos);
+		// Only the pictures. The list is restored below like that of the other versions
+		if (s.isLoading())
+			loadAnimations(_animationsPos);
+	}
 	if (s.getVersion() >= 2 && !_animations.sync(s))
 		return false;
 

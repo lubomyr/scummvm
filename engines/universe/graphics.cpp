@@ -133,6 +133,7 @@ bool SpriteBank::append(const ByteArray &data, uint keep) {
 				const Frame frame = _frames[n];
 				_frames.push_back(frame);
 				mirror(_frames.size() - 1);
+				_frames.back().mirrorOf = n;
 			}
 			break;
 		}
@@ -141,6 +142,17 @@ bool SpriteBank::append(const ByteArray &data, uint keep) {
 		}
 	}
 	return true;
+}
+
+void SpriteBank::setFrames(const Common::Array<Frame> &frames, uint first) {
+	if (first)
+		_frames.resize(first);
+	for (uint i = 0; i < frames.size(); ++i) {
+		if (first + i < _frames.size())
+			_frames[first + i] = frames[i];
+		else
+			_frames.push_back(frames[i]);
+	}
 }
 
 bool SpriteBank::replaceHero(const ByteArray &data) {
@@ -161,6 +173,11 @@ void LinePalette::setColors(const uint16 *colors, int count, const Graphics::Pix
 		for (int i = 0; i < count && i < kColorCount; ++i)
 			_colors[y][i] = format.RGBToColor(((colors[i] >> 8) & 15) * 17, ((colors[i] >> 4) & 15) * 17, (colors[i] & 15) * 17);
 	}
+}
+
+void LinePalette::setColor(byte num, uint32 color) {
+	for (int y = 0; y < kScreenHeight; ++y)
+		_colors[y][num & (kColorCount - 1)] = color;
 }
 
 uint32 LinePalette::load(const ByteArray &data, uint32 offset, const Graphics::PixelFormat &format) {
@@ -196,6 +213,16 @@ void Background::clear() {
 	memset(_pixels, 0, sizeof(_pixels));
 	memset(_farMask, 0, sizeof(_farMask));
 	memset(_walkMask, 0, sizeof(_walkMask));
+}
+
+void Background::loadMasks(const ByteArray &walkMask, const ByteArray &farMask) {
+	clear();
+	for (uint i = 0; i < kScreenWidth * kScreenHeight; ++i) {
+		if (walkMask.size() >= kPlaneSize)
+			_walkMask[i] = (walkMask[i >> 3] >> (7 - (i & 7))) & 1;
+		if (farMask.size() >= kPlaneSize)
+			_farMask[i] = (farMask[i >> 3] >> (7 - (i & 7))) & 1;
+	}
 }
 
 void Background::loadPlanes(const byte *data, uint size) {

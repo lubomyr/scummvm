@@ -23,6 +23,7 @@
 #include "common/compression/rnc_deco.h"
 #include "common/file.h"
 #include "common/textconsole.h"
+#include "universe/dosgraphics.h"
 #include "universe/resource.h"
 
 namespace Universe {
@@ -80,6 +81,19 @@ bool Executable::load(bool cd32) {
 		useFloppyLayout(_data, kCD32Program);
 	_original = _data;
 	return true;
+}
+
+bool Executable::loadDos() {
+	Common::File file;
+	if (!file.open("UNIVERSE.EXE"))
+		return false;
+	ByteArray data;
+	data.resize(file.size());
+	if (data.empty() || file.read(&data[0], data.size()) != data.size())
+		return false;
+	_dos = true;
+	_data = _original = translateDosProgram(data);
+	return !_data.empty();
 }
 
 uint16 Executable::word(uint32 address) const {
@@ -144,6 +158,17 @@ bool SceneData::load(const Executable &exe, int sceneNum) {
 	_block = _original = block;
 	// The data that follows starts at an even position
 	_rawBase = offset + ((packedSize(_file, offset) + 1) & ~1);
+	return true;
+}
+
+bool SceneData::loadDos(DosArchive &archive, int sceneNum) {
+	const ByteArray block = translateDosScene(archive.read(Common::String::format("BACK%02d.COM", sceneNum)), sceneNum);
+	if (block.size() < 0x76)
+		return false;
+	_block = _original = block;
+	_file.clear();
+	_fileName.clear();
+	_rawBase = 0;
 	return true;
 }
 

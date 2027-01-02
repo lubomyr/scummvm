@@ -53,6 +53,7 @@ protected:
 	UniverseEngine *_vm;
 	const Layout &_layout;
 	ByteArray _map, _pictures;
+	Common::Array<Frame> _dosPictures;
 
 	void draw();
 	void clear();

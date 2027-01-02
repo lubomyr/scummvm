@@ -51,6 +51,18 @@ const PlainGameDescriptor universeGames[] = {
 		GUIO1(GUIO_NONE) \
 	}
 
+#define UNIVERSE_DOS(language) \
+	{ \
+		"universe", \
+		nullptr, \
+		AD_ENTRY2s("UNIVERSE.EPF", "375e5f8cac08bd4049ff62213b08375a", 6116457, \
+		           "UNIVERSE.EXE", "e21fbe745f407b44a9e184f3c180a53d", 94488), \
+		language, \
+		Common::kPlatformDOS, \
+		ADGF_UNSTABLE, \
+		GUIO1(GUIO_NONE) \
+	}
+
 const ADGameDescription gameDescriptions[] = {
 	UNIVERSE_AMIGA(Common::EN_ANY),
 	UNIVERSE_AMIGA(Common::FR_FRA),
@@ -60,11 +72,16 @@ const ADGameDescription gameDescriptions[] = {
 	UNIVERSE_CD32(Common::FR_FRA),
 	UNIVERSE_CD32(Common::DE_DEU),
 	UNIVERSE_CD32(Common::IT_ITA),
+	UNIVERSE_DOS(Common::EN_ANY),
+	UNIVERSE_DOS(Common::FR_FRA),
+	UNIVERSE_DOS(Common::DE_DEU),
+	UNIVERSE_DOS(Common::IT_ITA),
 
 	AD_TABLE_END_MARKER
 };
 
 #undef UNIVERSE_AMIGA
 #undef UNIVERSE_CD32
+#undef UNIVERSE_DOS
 
 } // End of namespace Universe

@@ -28,6 +28,8 @@
 
 namespace Universe {
 
+class DosGraphics;
+
 /** A picture of color numbers to draw on */
 struct Bitmap {
 	byte *pixels;
@@ -50,15 +52,17 @@ public:
 	enum { kSceneText = 0x8000 };	// Set in the numbers of texts of the scene
 
 private:
-	enum { kLanguages = 4, kGlyphCount = 170 };
+	enum { kLanguages = 4, kGlyphCount = 170, kGlyphSize = 8 };
 
 	const Executable &_exe;
 	ByteArray _general;
 	ByteArray _items;
 	ByteArray _scene;	// Scenes change some of these
 	ByteArray _originalScene;
+	ByteArray _dosGlyphs;	// All fonts, if they are not in the program
 	int _language;
 
+	byte glyphRow(int font, byte c, int row) const;
 	int glyphWidth(int font, byte c) const;
 	int wordWidth(const byte *text) const;
 
@@ -69,6 +73,9 @@ public:
 	static int languageNumber(Common::Language language);
 	bool load(Common::Language language);
 	void loadScene(const SceneData &scene);
+	/** The DOS version has a file for every language, and fonts that are sprites */
+	bool loadDos(DosArchive &archive, DosGraphics &graphics, Common::Language language);
+	void loadDosScene(DosArchive &archive, int num);
 	bool sync(Common::Serializer &s);
 
 	/** Width of a line in pixels */

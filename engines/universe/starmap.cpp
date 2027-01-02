@@ -48,6 +48,17 @@ const SceneMap::Layout WheelMap::kLayout = {
 };
 
 SceneMap::SceneMap(UniverseEngine *vm, const Layout &layout) : _vm(vm), _layout(layout) {
+	if (_vm->isDOS()) {
+		_map = _vm->_dosGraphics.archive().read(_layout.pictureData ? "SCENE09B.BIN" : "SCENE16B.BIN");
+		_vm->_dosGraphics.loadPictures(_layout.pictureData ? "SCENE09.MCV" : "SCENE16C.MCV", _dosPictures);
+		for (uint i = 0; i < _dosPictures.size(); ++i) {
+			for (uint p = 0; p < _dosPictures[i].pixels.size(); ++p) {
+				if (_dosPictures[i].pixels[p] == kTransparent)
+					_dosPictures[i].pixels[p] = 0;
+			}
+		}
+		return;
+	}
 	const SceneData &scene = _vm->_scene;
 	_map = unpackRNC(scene.file(), scene.filePos(_layout.mapData));
 	if (_layout.pictureData)
@@ -68,11 +79,13 @@ void SceneMap::draw() {
 	enum { kArrowSize = 80 };
 	const uint planeSize = _layout.width / 8 * _layout.height, arrows = planeSize * kPlanes;
 	clear();
-	if (_map.size() < arrows + 4 * kArrowSize)
+	const bool isDOS = _vm->isDOS();
+	if (_map.size() < (isDOS ? (uint)(_layout.width * _layout.height) : arrows + 4 * kArrowSize))
 		return;
 
 	const Bitmap panel = _vm->_interface.panel();
-	const Frame *marker = _vm->_sprites.get(_layout.markerFrame);
+	const Frame dosMarker = isDOS ? _vm->_dosGraphics.picture(_layout.markerFrame) : Frame();
+	const Frame *marker = isDOS ? &dosMarker : _vm->_sprites.get(_layout.markerFrame);
 	const int left = _vm->getVar(_layout.varX) + 1, top = _vm->getVar(_layout.varY);
 	const int markerX = position().x - 16, markerY = position().y;
 	for (int y = 0; y < kViewHeight; ++y) {
@@ -80,16 +93,26 @@ void SceneMap::draw() {
 			const int mapX = left + x, mapY = top + y;
 			byte color = 0;
 			if (mapX >= 0 && mapX < _layout.width && mapY >= 0 && mapY < _layout.height) {
-				for (int p = 0; p < kPlanes; ++p)
+				if (isDOS)
+					color = _map[mapY * _layout.width + mapX];
+				for (int p = 0; p < kPlanes && !isDOS; ++p)
 					color |= ((_map[p * planeSize + mapY * (_layout.width / 8) + (mapX >> 3)] >> (7 - (mapX & 7))) & 1) << p;
 			}
 			if (marker && mapX >= markerX && mapX < markerX + marker->width && mapY >= markerY && mapY < markerY + marker->height) {
 				const byte pixel = marker->pixels[(mapY - markerY) * marker->width + mapX - markerX];
 				if (pixel != kTransparent)
-					color = pixel & 31;
+					color = isDOS ? pixel : pixel & 31;
 			}
 			panel.plot(kViewLeft + x, kViewTop + y, color);
 		}
+	}
+	if (isDOS) {
+		const int first = _layout.pictureData ? 7 : 1;
+		_vm->_interface.drawPicture(_dosPictures, first, 88, 16);
+		_vm->_interface.drawPicture(_dosPictures, first + 1, 88, 118);
+		_vm->_interface.drawPicture(_dosPictures, first + 2, 32, 62);
+		_vm->_interface.drawPicture(_dosPictures, first + 3, 152, 62);
+		return;
 	}
 	_vm->_interface.unpackPlanes(_map, arrows, 16, 8, 88, 16);
 	_vm->_interface.unpackPlanes(_map, arrows + kArrowSize, 16, 8, 88, 118);
@@ -150,7 +173,10 @@ void SceneMap::browse() {
 	if (!place)
 		return;
 	clear();
-	if (!_pictures.empty())
+	const int kFirstDosPicture = 11;
+	if (_vm->isDOS() && _layout.pictureData)
+		_vm->_interface.drawPicture(_dosPictures, kFirstDosPicture + _vm->readWord(place + 10), 224, 38);
+	else if (!_pictures.empty())
 		_vm->_interface.unpackPlanes(_pictures, _vm->readWord(place + 10) * kPictureSize, kPictureWidth, kPictureHeight, 224, 38);
 	showText(_vm->_text.get(_layout.firstText + _vm->readWord(place + 8)));
 }

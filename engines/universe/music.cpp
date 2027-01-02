@@ -345,8 +345,12 @@ bool Music::playFile(const Executable &exe, const Common::String &name, int tune
 	const int start = ((tune & 1) ? startEntry & 0xff : startEntry >> 8) / 2;
 	const int loop = (((tune & 1) ? loopEntry & 0xff : loopEntry >> 8) + 2) / 2;
 
+	const ByteArray data = loadPackedFile(name);
+	// The DOS version has other music. That of the Amiga is only played if its files are there
+	if (data.empty() && exe.isDOS())
+		return false;
 	NoisePackerModule *module = new NoisePackerModule();
-	if (!module->loadTune(loadPackedFile(name), start, loop)) {
+	if (!module->loadTune(data, start, loop)) {
 		warning("Could not load tune %d from %s", tune, name.c_str());
 		delete module;
 		return false;

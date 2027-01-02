@@ -4,6 +4,8 @@ MODULE_OBJS = \
 	arcade.o \
 	cd32.o \
 	console.o \
+	dos.o \
+	dosgraphics.o \
 	ending.o \
 	graphics.o \
 	interface.o \

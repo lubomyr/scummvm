@@ -38,9 +38,10 @@ enum {
 
 struct Frame {
 	int width, height, yOffset;
+	int mirrorOf;	// Number of the frame that this one is a mirrored copy of, or -1
 	Common::Array<byte> pixels;	// Color numbers, or kTransparent
 
-	Frame() : width(0), height(0), yOffset(0) {}
+	Frame() : width(0), height(0), yOffset(0), mirrorOf(-1) {}
 };
 
 /** Sprites of the hero followed by those of the scene, numbered as in the original */
@@ -51,6 +52,8 @@ private:
 public:
 	/** Append an "SP" sprite file. Frames after 'keep' are dropped first */
 	bool append(const ByteArray &data, uint keep);
+	/** Use other frames, for the hero or after him */
+	void setFrames(const Common::Array<Frame> &frames, uint first);
 	/** Give the hero other clothes */
 	bool replaceHero(const ByteArray &data);
 	/** Mirror a frame of the scene */
@@ -71,6 +74,8 @@ public:
 	uint32 load(const ByteArray &data, uint32 offset, const Graphics::PixelFormat &format);
 	/** Use the same few colors on every line */
 	void setColors(const uint16 *colors, int count, const Graphics::PixelFormat &format);
+	/** Use the same color on every line */
+	void setColor(byte num, uint32 color);
 	uint32 get(int line, byte color) const { return _colors[line][color & (kColorCount - 1)]; }
 };
 
@@ -119,6 +124,8 @@ public:
 	void sync(Common::Serializer &s);
 	/** The map is the position of the tile numbers of a screen, or 0 for a normal picture */
 	bool load(const SceneData &scene, uint32 map);
+	/** Use masks with one bit per pixel, which may be missing. The picture stays empty */
+	void loadMasks(const ByteArray &walkMask, const ByteArray &farMask);
 	/** Load a picture of a scene, by its position after the block of the scene */
 	bool loadPicture(const SceneData &scene, uint32 pos);
 	/** Copy an area to the opposite side as in a mirror. The whole width is turned around */

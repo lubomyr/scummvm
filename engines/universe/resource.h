@@ -66,17 +66,30 @@ enum CD32Data {
  */
 void useFloppyLayout(ByteArray &data, CD32Data type, int sceneNum = 0);
 
+/**
+ * The DOS version has the data of the scenes and of the program in another order and with shorter addresses.
+ * These return them like the floppy version has them, or an empty array if the data do not fit.
+ */
+ByteArray translateDosProgram(const ByteArray &data);
+ByteArray translateDosScene(const ByteArray &data, int num);
+/** The list of background animations, for the given address. It has no pictures */
+ByteArray makeDosAnimations(int num, uint32 pos, uint32 base);
+
+class DosArchive;
+
 /** The original main program: holds tables for scenes, music and hero scaling */
 class Executable {
 private:
 	ByteArray _data;
 	ByteArray _original;	// Without what the game has changed
-	bool _cd32;
+	bool _cd32, _dos;
 
 public:
-	Executable() : _cd32(false) {}
+	Executable() : _cd32(false), _dos(false) {}
 	bool load(bool cd32);
+	bool loadDos();
 	bool isCD32() const { return _cd32; }
+	bool isDOS() const { return _dos; }
 	void restore() { _data = _original; }
 	bool sync(Common::Serializer &s);
 
@@ -102,6 +115,7 @@ public:
 	SceneData() : _rawBase(0) {}
 
 	bool load(const Executable &exe, int sceneNum);
+	bool loadDos(DosArchive &archive, int sceneNum);
 	bool sync(Common::Serializer &s);
 
 	// Fields of the scene block, by offset

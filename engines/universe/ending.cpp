@@ -40,6 +40,25 @@ void UniverseEngine::showEnding() {
 	setVar(kVarScrollX, 0);
 	setVarByte(kVarCursorHidden, 0xff);
 
+	if (isDOS()) {
+		enum { kDosScene = 54, kParts = 6 };
+		if (_dosGraphics.openScene(kDosScene) && _dosGraphics.loadPalette(0, _palette, _screen.format) && _dosGraphics.loadBackground(0, _background))
+			playMusic(kMusic);
+		for (int part = 1; part <= kParts && !interrupted(); ++part) {
+			ByteArray list;
+			if (!_dosGraphics.loadAnimations(part, list))
+				break;
+			for (int num = 0; num < _dosGraphics.pictureCount(0) && !interrupted(); ++num) {
+				_dosGraphics.animate(0, num, _background);
+				_dosGraphics.startFrame(_canvas, _background._pixels);
+				waitFrames(kFrameTime);
+			}
+		}
+		if (!interrupted())
+			changeScene(kLastScene, 0);
+		return;
+	}
+
 	const ByteArray picture = loadPackedFile("KING.PAK"), changes = loadPackedFile("KING.DAT");
 	if (picture.size() >= PlaneAnimation::kPictureSize + kColors * 2) {
 		uint16 colors[kColors];
@@ -69,8 +88,11 @@ void UniverseEngine::showEpilogue() {
 	_music.stop();
 	_brightness = kFullBrightness;
 	setVarByte(kVarCursorHidden, 0xff);
-	Common::ScopedPtr<Story> story(new Story(this));
-	story->showEpilogue(_gameDescription->language);
+	// The DOS version has other files for it, which are not supported yet
+	if (!isDOS()) {
+		Common::ScopedPtr<Story> story(new Story(this));
+		story->showEpilogue(_gameDescription->language);
+	}
 	if (interrupted())
 		return;
 	Common::Event event;

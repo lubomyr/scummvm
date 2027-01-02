@@ -24,6 +24,7 @@
 
 #include "common/array.h"
 #include "common/scummsys.h"
+#include "universe/graphics.h"
 #include "universe/resource.h"
 
 namespace Universe {
@@ -64,13 +65,15 @@ protected:
 private:
 	const uint32 _gameOverPicture;	// Position after the block of the scene
 	const uint32 _digits;			// In the memory of the scene
+	const char *const _dosTitle, *const _dosGameOver;
 	const int _digitTop;
 
 	bool waitForStart(const ByteArray &picture);
 
 public:
-	ArcadeGame(UniverseEngine *vm, uint32 gameOverPicture, uint32 digits, int digitTop = 0)
-		: _vm(vm), _score(0), _lives(0), _gameOverPicture(gameOverPicture), _digits(digits), _digitTop(digitTop) {}
+	/** The DOS version has files with the title and the last picture */
+	ArcadeGame(UniverseEngine *vm, uint32 gameOverPicture, uint32 digits, const char *dosTitle, const char *dosGameOver, int digitTop = 0)
+		: _vm(vm), _score(0), _lives(0), _gameOverPicture(gameOverPicture), _digits(digits), _dosTitle(dosTitle), _dosGameOver(dosGameOver), _digitTop(digitTop) {}
 	virtual ~ArcadeGame() {}
 
 	/** The colors are in the memory of the scene, the title is a position after its block */
@@ -161,6 +164,7 @@ private:
 	};
 
 	ByteArray _tiles;
+	Common::Array<Frame> _dosTiles;
 	byte _cells[kColumns * kRows];
 	byte _maze[kColumns * kTileSize * kRows * kTileSize];	// The picture without anything that moves
 	int _dotCount;

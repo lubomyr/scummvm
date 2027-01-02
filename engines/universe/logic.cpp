@@ -371,7 +371,7 @@ private:
 			if (_vm->getVar(kVarEntrance) != 2)
 				_vm->setVarByte(kVarInputBlocked, 0);
 			bridge.reset();
-			_vm->_background.copyFrom(_vm->_canvas, Common::Rect(160, 109, 272, 149));
+			_vm->_background.copyFrom(_vm->stage(), Common::Rect(160, 109, 272, 149));
 			_vm->queueSpeechDelayed(25, 0x78a4e);
 		} else if (!(count & 3)) {
 			const uint32 pos = _vm->readLong(kNextPosition);
@@ -1912,7 +1912,7 @@ public:
 					_y[i] = jump ? randomCoordinate(127) : -_y[i];
 			}
 			if (x >= 0 && x < kScreenWidth && y >= 0 && y < (_fromSide || _below ? (int)kScreenHeight : (int)kLines))
-				_vm->_canvas[y * kScreenWidth + x] |= kColor;
+				_vm->drawStar(y * kScreenWidth + x, kColor);
 		}
 	}
 };
@@ -2015,7 +2015,7 @@ protected:
 				_stars.draw(8, true);
 			_vm->waitFrames(1);
 		}
-		memset(_vm->_canvas, kWhite, kScreenWidth * kPictureHeight);
+		memset(_vm->stage(), _vm->isDOS() ? DosGraphics::sceneColor(kWhite) : (byte)kWhite, kScreenWidth * kPictureHeight);
 		_vm->waitFrames(1);
 		_vm->setVarByte(kVarInputBlocked, 0);
 		_vm->changeScene(_layout.scene, 4);
@@ -2057,6 +2057,18 @@ protected:
 	}
 
 	void drawSurface() {
+		if (_vm->isDOS()) {
+			const int kFirstLine = 2, kDosHeight = 110;
+			_surfaceFrame = (_surfaceFrame + 1) % kSurfaceFrames;
+			const uint size = kScreenWidth * kDosHeight;
+			if (_surface.empty()) {
+				for (int i = 0; i < kSurfaceFrames; ++i)
+					_surface.push_back(_vm->_dosGraphics.archive().read(Common::String::format("SCENE09%c.BIN", 'C' + i)));
+			}
+			if (_surface.size() >= size * kSurfaceFrames)
+				memcpy(_vm->stage() + kFirstLine * kScreenWidth, &_surface[_surfaceFrame * size + kFirstLine * kScreenWidth], size - kFirstLine * kScreenWidth);
+			return;
+		}
 		if (_surface.empty())
 			_surface = unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(_layout.surfaceData));
 		_surfaceFrame = (_surfaceFrame + 1) % kSurfaceFrames;
@@ -2305,8 +2317,7 @@ private:
 			return;
 		}
 		startFlight();
-		const ByteArray data = unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kStorySprites));
-		if (!_vm->_sprites.append(data, _vm->_sprites.size()))
+		if (!_vm->loadSprites(kStorySprites, _vm->_sprites.size()))
 			warning("The flight has no sprites at %d", kStorySprites);
 		_vm->setVarByte(kVarOnlyWatch, 0xff);
 		_vm->setVarByte(kVarInputBlocked, 0xff);
@@ -3315,9 +3326,9 @@ public:
 			const int pos = y * kScreenWidth + x;
 			if (_place == kStreet) {
 				if (!_vm->_background._farMask[pos])
-					_vm->_canvas[pos] |= kColor;
+					_vm->drawStar(pos, kColor);
 			} else if (!_vm->_background._pixels[pos]) {
-				_vm->_canvas[pos] = kColor;
+				_vm->drawStar(pos, kColor);
 			}
 		}
 		_angle = (_angle + 1) % kSteps;
@@ -3421,10 +3432,10 @@ public:
 		}
 		// The stars leave lines behind
 		if (!_trails.empty())
-			memcpy(_vm->_canvas, &_trails[0], _trails.size());
+			memcpy(_vm->stage(), &_trails[0], _trails.size());
 		for (int i = 0; i < 16; ++i)
 			_stars.draw(4, false);
-		_trails = ByteArray(_vm->_canvas, sizeof(_vm->_canvas));
+		_trails = ByteArray(_vm->stage(), sizeof(_vm->_canvas));
 		if (++_jump == kJumpFrames)
 			_vm->changeScene(37, 0);
 	}
@@ -3480,7 +3491,7 @@ public:
 		enum { kAnimationData = 21060, kListSize = 18, kEnd = 0x78112 };
 		switch (address) {
 		case 0x7808c:	// Entrance
-			_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kAnimationData)));
+			_vm->_animations.load(_vm->loadAnimations(kAnimationData));
 			if (_vm->validAddress(BackgroundAnimations::kBase, 4))
 				_vm->writeLong(BackgroundAnimations::kBase, BackgroundAnimations::kBase + kListSize);
 			_vm->setVarByte(kVarInputBlocked, 0xff);
@@ -3539,7 +3550,7 @@ public:
 		enum { kAnimationData = 32782, kListSize = 18, kFrames = 4 + 192, kEnd = 0x780c2 };
 		switch (address) {
 		case 0x78082:	// Entrance
-			_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kAnimationData)));
+			_vm->_animations.load(_vm->loadAnimations(kAnimationData));
 			if (_vm->validAddress(BackgroundAnimations::kBase, 4))
 				_vm->writeLong(BackgroundAnimations::kBase, BackgroundAnimations::kBase + kListSize);
 			_vm->setVarByte(kVarHeroLocked, 0xff);
@@ -3618,21 +3629,31 @@ private:
 
 	void loadSprites(uint32 pos) {
 		_vm->writeLong(kExtraSprites, pos);
-		const ByteArray data = unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(pos));
-		if (!_vm->_sprites.append(data, _vm->_sprites.size()))
+		if (!_vm->loadSprites(pos, _vm->_sprites.size()))
 			warning("The landing bay has no sprites at %d", pos);
 	}
 
 	void mirrorSprites() {
 		static const byte kFrames[] = { 156, 157, 161, 162, 163, 164 };
 		for (int i = 0; i < ARRAYSIZE(kFrames); ++i)
-			_vm->_sprites.mirror(kFrames[i]);
+			_vm->mirrorSprite(kFrames[i]);
 	}
 
 	/** Only half of the ship is stored */
 	void drawSnorglatShip() {
 		enum { kHeight = 100, kRowSize = kScreenWidth / 16, kPlaneSize = kRowSize * kHeight, kPlanes = 6 };
 		loadSprites(kSnorglatSprites);
+		if (_vm->isDOS()) {
+			Common::Array<Frame> ship;
+			_vm->_dosGraphics.loadPictures("SCENE16C.MCV", ship);
+			for (uint i = 0; !ship.empty() && i < ship[0].pixels.size(); ++i) {
+				const int x = i % ship[0].width;
+				byte *row = _vm->_background._pixels + i / ship[0].width * kScreenWidth;
+				if (ship[0].pixels[i] != kTransparent)
+					row[x] = row[kScreenWidth - 1 - x] = ship[0].pixels[i];
+			}
+			return;
+		}
 		const ByteArray data = unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kSnorglatShip));
 		if (data.size() < kPlaneSize * kPlanes)
 			return;
@@ -3885,8 +3906,8 @@ private:
 		_vm->setVarByte(kVarCursorHidden, 0xff);
 		if (animated)
 			_vm->writeLong(BackgroundAnimations::kBase, 0);
-		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(kFleetPalette), _vm->screenFormat());
-		_vm->_background.loadPicture(_vm->_scene, kFleetPicture);
+		_vm->loadPalette(kFleetPalette);
+		_vm->loadPicture(kFleetPicture);
 		for (int i = 1; i < ObjectManager::kObjectCount; ++i)
 			remove(_vm->_objects.get(i));
 		Object &hero = _vm->_objects.hero();
@@ -3909,7 +3930,7 @@ private:
 		for (int i = 0; i < ObjectManager::kObjectCount; ++i)
 			*_vm->_objects.get(i) = objects[i];
 		_vm->_background = *picture;
-		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(_vm->_scene.headerLong(0)), _vm->screenFormat());
+		_vm->loadPalette(_vm->_scene.headerLong(0));
 		if (animated)
 			_vm->writeLong(BackgroundAnimations::kBase, animation);
 		_watching = false;
@@ -4204,7 +4225,7 @@ private:
 	}
 
 	void loadAnimations(uint32 pos) {
-		if (!_vm->_animations.replace(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(pos))))
+		if (!_vm->_animations.replace(_vm->loadAnimations(pos)))
 			warning("The Arcway has no background animations at %d", pos);
 	}
 
@@ -4243,7 +4264,7 @@ private:
 		enum { kHeroShift = 288 };
 		const bool right = !isRight();
 		_vm->writeByte(kIsRight, right ? 0xff : 0);
-		_vm->_background.load(_vm->_scene, _vm->_scene.headerLong(0x14));
+		_vm->loadPicture(_vm->_scene.headerLong(0x0c));
 		if (right)
 			_vm->mirrorBackground(kWholePicture);
 		loadAnimations(right ? kRightAnimations : kLeftAnimations);
@@ -4775,7 +4796,7 @@ private:
 	// The two halves
 
 	void loadSprites(uint32 pos, uint first) {
-		if (!_vm->_sprites.append(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(pos)), first))
+		if (!_vm->loadSprites(pos, first))
 			warning("The Kaleev Way has no sprites at %d", pos);
 	}
 
@@ -4785,14 +4806,13 @@ private:
 	}
 
 	void loadPalette() {
-		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(isRight() ? (uint32)kRightPalette : _vm->_scene.headerLong(0)),
-			_vm->screenFormat());
+		_vm->loadPalette(isRight() ? (uint32)kRightPalette : _vm->_scene.headerLong(0));
 	}
 
 	void loadHalf() {
 		loadPalette();
-		_vm->_background.loadPicture(_vm->_scene, isRight() ? kRightPicture : kLeftPicture);
-		if (!_vm->_animations.replace(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(isRight() ? kRightAnimations : kLeftAnimations))))
+		_vm->loadPicture(isRight() ? kRightPicture : kLeftPicture);
+		if (!_vm->_animations.replace(_vm->loadAnimations(isRight() ? kRightAnimations : kLeftAnimations)))
 			warning("The Kaleev Way has no background animations");
 	}
 
@@ -5323,8 +5343,7 @@ private:
 	// The two halves
 
 	void loadPalette() {
-		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(isRight() ? (uint32)kRightPalette : _vm->_scene.headerLong(0)),
-			_vm->screenFormat());
+		_vm->loadPalette(isRight() ? (uint32)kRightPalette : _vm->_scene.headerLong(0));
 	}
 
 	void setAreas() {
@@ -5340,8 +5359,8 @@ private:
 		const bool right = !isRight();
 		_vm->writeByte(kIsRight, right ? 0xff : 0);
 		loadPalette();
-		_vm->_background.loadPicture(_vm->_scene, right ? kRightPicture : kLeftPicture);
-		if (!_vm->_animations.replace(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(right ? kRightAnimations : kLeftAnimations))))
+		_vm->loadPicture(right ? kRightPicture : kLeftPicture);
+		if (!_vm->_animations.replace(_vm->loadAnimations(right ? kRightAnimations : kLeftAnimations)))
 			warning("The corridor has no background animations");
 
 		// The objects come around the other side of the scene, so they do not move as Boris does
@@ -5548,6 +5567,28 @@ private:
 			for (int p = 0; p < 6; ++p)
 				color |= ((data[p * planeSize + (i >> 3)] >> (7 - (i & 7))) & 1) << p;
 			dst[i] = color;
+		}
+	}
+
+	/** The DOS version has one more picture, and its road is narrower */
+	void loadDosPictures() {
+		enum { kFirstLine = 83 };
+		const int lines = kFirstLine - kSkyLines;
+		_sky = ByteArray(_vm->_background._pixels, kSkyLines * kScreenWidth);
+		for (int i = 0; i < kRoadFrames; ++i) {
+			_road.push_back(ByteArray(_vm->_background._pixels + kSkyLines * kScreenWidth, kRoadLines * kScreenWidth));
+			Common::Array<Frame> halves;
+			_vm->_dosGraphics.loadPictures(Common::String::format("SC22%d.MCB", i + 1), halves);
+			byte *const picture = &_road[i * kRoadLines * kScreenWidth];
+			int left = 0;
+			for (uint half = 0; half < halves.size(); ++half) {
+				for (uint p = 0; p < halves[half].pixels.size(); ++p) {
+					const int x = left + p % halves[half].width, y = lines + p / halves[half].width;
+					if (x < kScreenWidth && y < kRoadLines)
+						picture[y * kScreenWidth + x] = halves[half].pixels[p];
+				}
+				left += halves[half].width;
+			}
 		}
 	}
 
@@ -5943,18 +5984,23 @@ private:
 	}
 
 public:
-	Scene22(UniverseEngine *vm) : SceneLogic(vm), _roadFrame(0), _car(nullptr) { loadPictures(); }
+	Scene22(UniverseEngine *vm) : SceneLogic(vm), _roadFrame(0), _car(nullptr) {
+		if (!_vm->isDOS())
+			loadPictures();
+	}
 
 	bool isSlow() const override { return true; }
 
 	void drawBehindObjects() override {
+		if (_road.empty() && _vm->isDOS())
+			loadDosPictures();
 		if (_road.empty())
 			return;
 		_roadFrame = (_roadFrame + 1) % kRoadFrames;
 		byte *pixels = _vm->_background._pixels;
 		memcpy(pixels, &_sky[0], _sky.size());
 		memcpy(pixels + _sky.size(), &_road[_roadFrame * kRoadLines * kScreenWidth], kRoadLines * kScreenWidth);
-		memcpy(_vm->_canvas, pixels, kScreenWidth * kScreenHeight);
+		memcpy(_vm->stage(), pixels, kScreenWidth * kScreenHeight);
 	}
 
 	bool call(uint32 address, Object *obj, uint32 argument) override {
@@ -6476,7 +6522,7 @@ public:
 				continue;
 			const int pos = y * kScreenWidth + x;
 			if (!_vm->_background._farMask[pos])
-				_vm->_canvas[pos] |= kColor;
+				_vm->drawStar(pos, kColor);
 		}
 	}
 };
@@ -7050,7 +7096,7 @@ private:
 	}
 
 	void loadMirroredAnimations() {
-		_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kMirroredAnimations)));
+		_vm->_animations.load(_vm->loadAnimations(kMirroredAnimations));
 	}
 
 	/** Cabins on the other side of a door are the same, but turned around */
@@ -7346,7 +7392,7 @@ private:
 	}
 
 	void loadAnimation(uint32 pos) {
-		_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(pos)));
+		_vm->_animations.load(_vm->loadAnimations(pos));
 	}
 
 public:
@@ -7474,14 +7520,13 @@ private:
 	// The two halves
 
 	void loadPalette() {
-		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(isAtCrawler() ? _vm->_scene.headerLong(0) : (uint32)kCarPalette),
-			_vm->screenFormat());
+		_vm->loadPalette(isAtCrawler() ? _vm->_scene.headerLong(0) : (uint32)kCarPalette);
 	}
 
 	void loadHalf() {
 		loadPalette();
-		_vm->_background.loadPicture(_vm->_scene, isAtCrawler() ? kCrawlerPicture : kCarPicture);
-		if (!_vm->_animations.replace(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(isAtCrawler() ? kCrawlerAnimations : kCarAnimations))))
+		_vm->loadPicture(isAtCrawler() ? kCrawlerPicture : kCarPicture);
+		if (!_vm->_animations.replace(_vm->loadAnimations(isAtCrawler() ? kCrawlerAnimations : kCarAnimations)))
 			warning("The crawler has no background animations");
 	}
 
@@ -8405,7 +8450,7 @@ public:
 				continue;
 			const int pos = y * kScreenWidth + x;
 			if (!_vm->_background._farMask[pos])
-				_vm->_canvas[pos] |= kStarColor;
+				_vm->drawStar(pos, kStarColor);
 		}
 	}
 
@@ -9026,9 +9071,9 @@ private:
 			objects.push_back(*_vm->_objects.get(i));
 
 		_vm->setVarByte(kVarCursorHidden, 0xff);
-		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(kVisionPalette), _vm->screenFormat());
-		_vm->_background.loadPicture(_vm->_scene, kVisionPicture);
-		_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kVisionAnimations)));
+		_vm->loadPalette(kVisionPalette);
+		_vm->loadPicture(kVisionPicture);
+		_vm->_animations.load(_vm->loadAnimations(kVisionAnimations));
 		_vm->setVarLong(kVarAnimations, 0);
 		for (int i = 1; i < ObjectManager::kObjectCount; ++i) {
 			_vm->_objects.get(i)->set(Object::kFrame, -1);
@@ -9052,9 +9097,11 @@ private:
 		for (int i = 0; i < ObjectManager::kObjectCount; ++i)
 			*_vm->_objects.get(i) = objects[i];
 		_vm->_background = *picture;
+		if (_vm->isDOS())
+			_vm->loadAnimations(0);
 		_vm->_animations = *animations;
 		_vm->setVarLong(kVarAnimations, list);
-		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(_vm->_scene.headerLong(0)), _vm->screenFormat());
+		_vm->loadPalette(_vm->_scene.headerLong(0));
 		_vm->setVarByte(kVarCursorHidden, 0);
 		_vm->skipFrame();
 		_vm->fadeIn();
@@ -9376,14 +9423,14 @@ private:
 	bool isLizardRoom() const { return _vm->getVarLong(kVarHotspots) == kLizardHotspots; }
 
 	void loadLizardSprites() {
-		if (!_vm->_sprites.append(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kLizardSprites)), kSharedFrames))
+		if (!_vm->loadSprites(kLizardSprites, kSharedFrames))
 			warning("The lizard has no sprites");
-		_vm->_palette.load(_vm->_scene.file(), _vm->_scene.filePos(kLizardPalette), _vm->screenFormat());
+		_vm->loadPalette(kLizardPalette);
 	}
 
 	void showLizardRoom() {
 		loadLizardSprites();
-		if (!_vm->_background.loadPicture(_vm->_scene, kLizardPicture))
+		if (!_vm->loadPicture(kLizardPicture))
 			warning("The lizard has no background");
 		_vm->_objects.addObstacles();
 		_vm->writeWord(kDeathFrame, kFrameCaughtByLizard);
@@ -9420,9 +9467,9 @@ private:
 		if (_vm->getVar(kVarHeroX) < 160)
 			return;
 		const SceneData &scene = _vm->_scene;
-		if (!_vm->_sprites.append(unpackRNC(scene.file(), scene.filePos(scene.headerLong(0x08))), kHeroFrames))
+		if (!_vm->loadSprites(_vm->isDOS() ? 0 : scene.headerLong(0x08), kHeroFrames))
 			warning("The passages have no sprites");
-		_vm->_palette.load(scene.file(), scene.filePos(scene.headerLong(0)), _vm->screenFormat());
+		_vm->loadPalette(scene.headerLong(0));
 		_vm->_animations.load(ByteArray());
 		_vm->setVar(kVarHeroY, _vm->getVar(kVarHeroY) - 48);
 		_vm->setVar(kVarForcedY, kPassageFloor);
@@ -9751,7 +9798,7 @@ public:
 
 	void restoreAnimations() override {
 		if (_vm->testFlag(kFlagLizardRoom))
-			_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kLizardAnimations)));
+			_vm->_animations.load(_vm->loadAnimations(kLizardAnimations));
 	}
 
 	void restore() override {
@@ -10263,7 +10310,7 @@ public:
 
 	void restoreAnimations() override {
 		if (isMirrored())
-			_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kMirroredAnimations)));
+			_vm->_animations.load(_vm->loadAnimations(kMirroredAnimations));
 	}
 
 	bool call(uint32 address, Object *obj, uint32 argument) override {
@@ -10744,7 +10791,7 @@ public:
 			callLater(4, kShow);
 			return true;
 		case kShow:
-			_vm->_animations.load(unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(kAnimationData)));
+			_vm->_animations.load(_vm->loadAnimations(kAnimationData));
 			if (_vm->validAddress(BackgroundAnimations::kBase, 6))
 				_vm->writeWord(BackgroundAnimations::kBase + 4, kTicksPerPicture);
 			callLater(kLength, kLeave);

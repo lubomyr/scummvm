@@ -27,6 +27,7 @@
 #include "engines/advancedDetector.h"
 #include "engines/engine.h"
 #include "graphics/managed_surface.h"
+#include "universe/dosgraphics.h"
 #include "universe/graphics.h"
 #include "universe/interface.h"
 #include "universe/logic.h"
@@ -143,6 +144,7 @@ private:
 	Common::Array<uint32> _missingRoutines;
 	int _sceneNum;
 	int _nextScene;
+	uint32 _animationsPos;	// Of the last list, only for the DOS version
 	int _waiting;		// The picture stands still in the middle of a frame
 	Common::SeekableReadStream *_loadStream;	// State of a saved game to go on with
 	int _loadScene;
@@ -194,6 +196,7 @@ private:
 	void initCar();
 	void describeScene();
 	bool loadSceneFiles(int num);
+	bool loadBackground(uint32 map);
 	bool syncState(Common::Serializer &s);
 	void applyLoadedGame();
 
@@ -206,6 +209,7 @@ public:
 	LinePalette _palette;
 	Background _background;
 	BackgroundAnimations _animations;
+	DosGraphics _dosGraphics;
 	byte _canvas[kScreenWidth * kScreenHeight];	// Color numbers of the picture being drawn
 	ObjectManager _objects;
 	Music _music;
@@ -227,9 +231,20 @@ public:
 	uint32 getRandomNumber(uint maxNum) { return _randomSource.getRandomNumber(maxNum); }
 
 	const Executable &executable() const { return _exe; }
+	bool isDOS() const { return _gameDescription->platform == Common::kPlatformDOS; }
 	bool isCD32() const { return _gameDescription->platform == Common::kPlatformAmiga && _gameDescription->extra; }
 	int sceneNum() const { return _sceneNum; }
 	bool loadScene(int num);
+
+	// Other parts of the file of the scene
+	bool loadPalette(uint32 pos);
+	bool loadPicture(uint32 pos);
+	bool loadSprites(uint32 pos, uint first);
+	ByteArray loadAnimations(uint32 pos);
+	void mirrorSprite(uint num);
+	/** What is drawn so far, without texts */
+	byte *stage() { return isDOS() ? _dosGraphics.canvas() : _canvas; }
+	void drawStar(int pos, byte color);
 	void changeScene(int num) { _nextScene = num; }
 	void changeScene(int num, int entrance) { setVar(kVarEntrance, entrance); _nextScene = num; }
 	/** Boris is dead. Shows an object and a text after this frame */

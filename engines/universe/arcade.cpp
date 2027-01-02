@@ -49,19 +49,26 @@ void ArcadeGame::Thing::move() {
 }
 
 void ArcadeGame::clear() {
-	memset(_vm->_canvas, 0, sizeof(_vm->_canvas));
+	memset(_vm->stage(), 0, kScreenWidth * kScreenHeight);
+	if (_vm->isDOS())
+		memset(_vm->_canvas, DosGraphics::kReplaced, sizeof(_vm->_canvas));
 }
 
 void ArcadeGame::drawSprite(int num, int x, int y) {
 	const Frame *frame = num >= kFirstSprite ? _vm->_sprites.get(num) : nullptr;
 	if (!frame)
 		return;
-	const Bitmap canvas(_vm->_canvas, kScreenWidth, kScreenHeight);
+	Frame dosFrame;
+	if (_vm->isDOS()) {
+		dosFrame = _vm->_dosGraphics.picture(num);
+		frame = &dosFrame;
+	}
+	const Bitmap canvas(_vm->stage(), kScreenWidth, kScreenHeight);
 	for (int row = 0; row < frame->height; ++row) {
 		for (int column = 0; column < frame->width; ++column) {
 			const byte color = frame->pixels[row * frame->width + column];
 			if (color != kTransparent)
-				canvas.plot(x + column, y + frame->yOffset + row, color & 15);
+				canvas.plot(x + column, y + frame->yOffset + row, _vm->isDOS() ? color : color & 15);
 		}
 	}
 }
@@ -71,6 +78,11 @@ void ArcadeGame::drawPicture(const ByteArray &data) {
 	enum { kPlaneSize = kScreenWidth / 8 * kScreenHeight };
 	const uint planes = MIN<uint>(data.size() / kPlaneSize, 4);
 	clear();
+	if (_vm->isDOS()) {
+		if (data.size() >= kScreenWidth * kScreenHeight)
+			memcpy(_vm->stage(), &data[0], kScreenWidth * kScreenHeight);
+		return;
+	}
 	for (uint plane = 0; plane < planes; ++plane) {
 		for (int i = 0; i < kScreenWidth * kScreenHeight; ++i) {
 			if (data[plane * kPlaneSize + (i >> 3)] & (0x80 >> (i & 7)))
@@ -85,8 +97,11 @@ void ArcadeGame::drawDigits(uint32 value, int count, int right) {
 		for (int y = 0; y < kDigitSize; ++y) {
 			const byte line = _vm->readByte(_digits + value % 10 * kDigitSize + y);
 			for (int i = 0; i < 8; ++i) {
-				byte &pixel = _vm->_canvas[(_digitTop + y) * kScreenWidth + x + i];
-				pixel = (pixel & ~1) | ((line >> (7 - i)) & 1);
+				byte &pixel = _vm->stage()[(_digitTop + y) * kScreenWidth + x + i];
+				if (_vm->isDOS())
+					pixel = ((line >> (7 - i)) & 1) ? DosGraphics::panelColor(1) : pixel;
+				else
+					pixel = (pixel & ~1) | ((line >> (7 - i)) & 1);
 			}
 		}
 	}
@@ -112,13 +127,15 @@ bool ArcadeGame::waitForStart(const ByteArray &picture) {
 
 void ArcadeGame::run(uint32 colors, uint32 title) {
 	const SceneData &scene = _vm->_scene;
-	const ByteArray titlePicture = unpackRNC(scene.file(), scene.filePos(title));
-	const ByteArray gameOverPicture = unpackRNC(scene.file(), scene.filePos(_gameOverPicture));
+	const bool isDOS = _vm->isDOS();
+	const ByteArray titlePicture = isDOS ? _vm->_dosGraphics.archive().read(_dosTitle) : unpackRNC(scene.file(), scene.filePos(title));
+	const ByteArray gameOverPicture = isDOS ? _vm->_dosGraphics.archive().read(_dosGameOver) : unpackRNC(scene.file(), scene.filePos(_gameOverPicture));
 
 	uint16 palette[16];
 	for (int i = 0; i < ARRAYSIZE(palette); ++i)
 		palette[i] = _vm->readWord(colors + i * 2);
-	_vm->_palette.setColors(palette, ARRAYSIZE(palette), _vm->screenFormat());
+	if (!isDOS)
+		_vm->_palette.setColors(palette, ARRAYSIZE(palette), _vm->screenFormat());
 
 	while (waitForStart(titlePicture)) {
 		_score = 0;
@@ -153,13 +170,15 @@ enum {
 
 static const uint32 kLevelList = 0x795f6;	// Positions of the levels after the block of the scene
 
-BreakIn::BreakIn(UniverseEngine *vm) : ArcadeGame(vm, vm->isCD32() ? kBarGameOverPictureCD32 : kBarGameOverPicture, kBarDigits), _brickCount(0), _ballCount(0), _batX(0), _lastBatX(0),
+BreakIn::BreakIn(UniverseEngine *vm) : ArcadeGame(vm, vm->isCD32() ? kBarGameOverPictureCD32 : kBarGameOverPicture, kBarDigits, "SCENE20D.BIN", "SCENE20C.BIN"), _brickCount(0), _ballCount(0), _batX(0), _lastBatX(0),
 	_hits(0), _bonus(0), _ballLost(false) {
 	memset(_bricks, 0, sizeof(_bricks));
 }
 
 void BreakIn::loadLevel(int num) {
-	const ByteArray level = unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(_vm->readLong(kLevelList + num * 4)));
+	enum { kDosLevels = 989, kDosLevelSize = kColumns * kRows * 2 };
+	const ByteArray level = _vm->isDOS() ? _vm->_dosGraphics.sceneData(kDosLevels + num * kDosLevelSize, kDosLevelSize)
+		: unpackRNC(_vm->_scene.file(), _vm->_scene.filePos(_vm->readLong(kLevelList + num * 4)));
 	_brickCount = 0;
 	for (int i = 0; i < kColumns * kRows; ++i) {
 		_bricks[i] = (uint)i * 2 + 1 < level.size() ? level[i * 2 + 1] : 0;
@@ -351,7 +370,7 @@ enum {
 	kFraction = 0x10000, kSpeedStep = 0x4000, kFasterStep = 0x2000, kStepDistance = 4 * kFraction, kMaxAlienSpeed = 8
 };
 
-Invaders::Invaders(UniverseEngine *vm) : ArcadeGame(vm, vm->isCD32() ? kBarGameOverPictureCD32 : kBarGameOverPicture, kBarDigits), _alienCount(0), _blockX(0), _speed(0), _firstSpeed(0), _blockY(0),
+Invaders::Invaders(UniverseEngine *vm) : ArcadeGame(vm, vm->isCD32() ? kBarGameOverPictureCD32 : kBarGameOverPicture, kBarDigits, "SCENE20B.BIN", "SCENE20C.BIN"), _alienCount(0), _blockX(0), _speed(0), _firstSpeed(0), _blockY(0),
 	_step(0), _stepTime(0), _untilFaster(0), _killsPerSpeed(0), _shipHit(false), _crashed(false) {
 	memset(_aliens, 0, sizeof(_aliens));
 }
@@ -578,17 +597,23 @@ enum {
 	kDotPoints = 100, kGhostPoints = 1000, kMazeTileBytes = 128
 };
 
-GhostMaze::GhostMaze(UniverseEngine *vm) : ArcadeGame(vm, vm->isCD32() ? kMazeGameOverPictureCD32 : kMazeGameOverPicture, kMazeDigits, kRows * kTileSize), _dotCount(0), _heroSteps(0),
+GhostMaze::GhostMaze(UniverseEngine *vm) : ArcadeGame(vm, vm->isCD32() ? kMazeGameOverPictureCD32 : kMazeGameOverPicture, kMazeDigits, "TITLE42.BIN", "OVER42.BIN", kRows * kTileSize), _dotCount(0), _heroSteps(0),
 	_wishX(0), _wishY(0), _ghostsOut(0), _untilGhost(0), _power(0), _level(0), _frame(0), _caught(false) {
 	memset(_cells, 0, sizeof(_cells));
 	memset(_maze, 0, sizeof(_maze));
-	_tiles = unpackRNC(vm->_scene.file(), vm->_scene.filePos(kMazeTiles));
+	if (vm->isDOS())
+		vm->_dosGraphics.loadPictures("SCENE421.MCV", _dosTiles);
+	else
+		_tiles = unpackRNC(vm->_scene.file(), vm->_scene.filePos(kMazeTiles));
 }
 
 void GhostMaze::loadLevel() {
 	enum { kLevelHeader = 8, kPlanes = 4 };
-	const ByteArray &file = _vm->_scene.file();
-	const uint32 pos = _vm->_scene.filePos(_vm->readLong(kMazeLevels + _level * 4)) + kLevelHeader;
+	enum { kDosLevels = 1033, kDosLevelSize = kColumns * kRows };
+	const bool isDOS = _vm->isDOS();
+	const ByteArray dosLevel = isDOS ? _vm->_dosGraphics.sceneData(kDosLevels + _level * kDosLevelSize, kDosLevelSize) : ByteArray();
+	const ByteArray &file = isDOS ? dosLevel : _vm->_scene.file();
+	const uint32 pos = isDOS ? 0 : _vm->_scene.filePos(_vm->readLong(kMazeLevels + _level * 4)) + kLevelHeader;
 
 	_dotCount = 0;
 	memset(_maze, 0, sizeof(_maze));
@@ -597,10 +622,17 @@ void GhostMaze::loadLevel() {
 		if (_cells[i] == kCellDot || _cells[i] == kCellPower)
 			++_dotCount;
 
+		byte *dst = &_maze[(i / kColumns * kColumns * kTileSize + i % kColumns) * kTileSize];
+		if (_cells[i] < _dosTiles.size()) {
+			const Frame &tile = _dosTiles[_cells[i]];
+			for (uint p = 0; p < tile.pixels.size() && tile.width == kTileSize && tile.height == kTileSize; ++p) {
+				if (tile.pixels[p] != kTransparent)
+					dst[p / kTileSize * kColumns * kTileSize + p % kTileSize] = tile.pixels[p];
+			}
+		}
 		const uint32 tile = _cells[i] * kMazeTileBytes;
 		if (tile + kMazeTileBytes > _tiles.size())
 			continue;
-		byte *dst = &_maze[(i / kColumns * kColumns * kTileSize + i % kColumns) * kTileSize];
 		for (int plane = 0; plane < kPlanes; ++plane) {
 			for (int y = 0; y < kTileSize; ++y) {
 				const uint16 line = READ_BE_UINT16(&_tiles[tile + (plane * kTileSize + y) * 2]);
@@ -623,7 +655,7 @@ void GhostMaze::placeHero(int x) {
 
 void GhostMaze::draw() {
 	clear();
-	memcpy(_vm->_canvas, _maze, sizeof(_maze));
+	memcpy(_vm->stage(), _maze, sizeof(_maze));
 	drawSprite(_hero.frame, _hero.x, _hero.y);
 	drawSprite(kHomeSprite + ((_frame >> 3) & 1), kHomeX, kHomeY);
 	for (int i = 0; i < kGhostCount; ++i) {

@@ -143,7 +143,39 @@ bool Interface::load() {
 	return true;
 }
 
+bool Interface::loadDos(DosGraphics &graphics) {
+	if (!graphics.loadPictures("MENU_BD.MCB", _dosPanels) || !graphics.loadPictures("ICONS.MCB", _dosButtons)
+			|| !graphics.loadPictures("ICONS1.MCB", _dosItems) || !graphics.loadPictures("MOUSE.MCV", _dosCursors)
+			|| !graphics.loadPictures("WINDOW.MCV", _dosWindow) || !graphics.loadPictures("STATIC.MCV", _dosStatic))
+		return false;
+	_dosFaceFrame = graphics.archive().read("TALKMSK.BIN");
+	_panel.resize(kPanelWidth * kPanelHeight);
+	memset(&_panel[0], 0, _panel.size());
+	if (_dosFaceFrame.size() < kFaceFrameSize * kFaceFrameSize || !graphics.loadPicture("MONY.LBM", &_panel[0]))
+		return false;
+	for (int i = 0; i < kInventorySize; ++i)
+		removeItem(i);
+	return true;
+}
+
 // Graphics
+
+void Interface::drawPicture(const Common::Array<Frame> &pictures, uint num, int left, int top) {
+	if (num >= pictures.size())
+		return;
+	const Bitmap panel(&_panel[0], kPanelWidth, kPanelHeight);
+	const Frame &picture = pictures[num];
+	for (int y = 0; y < picture.height; ++y) {
+		for (int x = 0; x < picture.width; ++x)
+			panel.plot(left + x, top + y, picture.pixels[y * picture.width + x]);
+	}
+}
+
+byte Interface::panelColorNum(byte color) const {
+	if (!_vm->isDOS())
+		return color;
+	return color == kPulsingColor ? (byte)kTransparent : DosGraphics::panelColor(color);
+}
 
 /** Draw a picture of five bit planes on the panel */
 void Interface::unpackPlanes(const ByteArray &data, uint32 pos, int width, int height, int left, int top) {
@@ -163,6 +195,15 @@ void Interface::unpackPlanes(const ByteArray &data, uint32 pos, int width, int h
 
 void Interface::drawButtons(uint32 icons) {
 	enum { kFirstSmall = 11, kLargeSize = 40 * 32 / 8 * 5, kSmallSize = 24 * 24 / 8 * 5 };
+	if (_vm->isDOS()) {
+		const int kFirstDosSmall = 7;
+		for (; (int16)_vm->readWord(icons) >= 0; icons += 6) {
+			const int num = _vm->readWord(icons + 4);
+			drawPicture(_dosButtons, num < kFirstSmall ? num : num - kFirstSmall + kFirstDosSmall, _vm->readWord(icons), _vm->readWord(icons + 2));
+		}
+		return;
+	}
+
 	const ByteArray large = unpackRNC(_graphics, kLargeIcons), small = unpackRNC(_graphics, kSmallIcons);
 	for (; (int16)_vm->readWord(icons) >= 0; icons += 6) {
 		const int x = _vm->readWord(icons), y = _vm->readWord(icons + 2), num = _vm->readWord(icons + 4);
@@ -177,7 +218,10 @@ void Interface::clearPanel() {
 	_buttonsLocked = false;
 	_highlighted = -1;
 	_vm->setVarLong(kVarMode, 0);
-	unpackPlanes(_graphics, 0, kPanelWidth, 48, 0, kPanelTop);
+	if (_vm->isDOS())
+		drawPicture(_dosPanels, 0, 0, kPanelTop);
+	else
+		unpackPlanes(_graphics, 0, kPanelWidth, 48, 0, kPanelTop);
 	setCursor(kCursorNormal);
 }
 
@@ -186,6 +230,7 @@ void Interface::outline(int num, byte color) {
 		return;
 	const Bitmap panel(&_panel[0], kPanelWidth, kPanelHeight);
 	const Common::Rect &r = _buttons[num].area;
+	color = panelColorNum(color);
 	for (int x = r.left; x <= r.right; ++x) {
 		panel.plot(x, r.top, color);
 		panel.plot(x, r.bottom, color);
@@ -209,7 +254,7 @@ void Interface::showLine(const Common::String &line) {
 	const Bitmap panel(&_panel[0], kPanelWidth, kPanelHeight);
 	const Common::Rect area(8, 180, 312, 188);
 	panel.fill(area, 0);
-	_vm->_text.print(panel, (const byte *)line.c_str(), area, 36 * 8, 1);
+	_vm->_text.print(panel, (const byte *)line.c_str(), area, 36 * 8, panelColorNum(1));
 }
 
 void Interface::updateHover() {
@@ -219,7 +264,7 @@ void Interface::updateHover() {
 		_brightness = CLIP(_brightness, 2, 14);
 		_brightnessStep = -_brightnessStep;
 	}
-	_panelColors[31] = _brightness * 0x111;
+	_panelColors[kPulsingColor] = _brightness * 0x111;
 
 	_hover = -1;
 	const Common::Point mouse = _vm->mouse();
@@ -230,7 +275,7 @@ void Interface::updateHover() {
 	if (_hover != _highlighted)
 		outline(_highlighted, 1);
 	_highlighted = _hover;
-	outline(_hover, 31);
+	outline(_hover, kPulsingColor);
 }
 
 void Interface::setCursor(int num) {
@@ -275,6 +320,20 @@ static int spriteColor(const byte *line, int x) {
 void Interface::updateCursorShape(bool onPanel) {
 	enum { kSize = 16, kHandData = 14, kHandCursors = 4, kSpriteSize = 64 };
 	_cursorOnPanel = onPanel;
+	if (_vm->isDOS()) {
+		if (_cursor < 0 || _cursor >= (int)_dosCursors.size())
+			return;
+		const Frame &frame = _dosCursors[_cursor];
+		const Graphics::PixelFormat &dosFormat = _vm->screenFormat();
+		const uint32 key = dosFormat.RGBToColor(255, 0, 255);
+		Common::Array<uint16> cursor(frame.pixels.size());
+		for (uint i = 0; i < cursor.size(); ++i)
+			cursor[i] = frame.pixels[i] == kTransparent ? key : _vm->_dosGraphics.paletteColor(frame.pixels[i]);
+		CursorMan.replaceCursor(cursor.begin(), frame.width, frame.height, _vm->readWord(kCursorCenters + _cursor * 4), _vm->readWord(kCursorCenters + _cursor * 4 + 2), key, &dosFormat);
+		CursorMan.showMouse(!_cursorHidden);
+		return;
+	}
+
 	const ByteArray &data = _cursor < kHandCursors ? _hand : _cursors;
 	const uint first = _cursor < kHandCursors ? kHandData + _cursor * 2 * kSpriteSize : (_cursor - kHandCursors) * 2 * kSpriteSize;
 	if (data.size() < first + 2 * kSpriteSize)
@@ -301,7 +360,9 @@ void Interface::updateCursorShape(bool onPanel) {
 }
 
 uint32 Interface::panelColor(byte color) const {
-	const uint16 value = _panelColors[color & 31];
+	if (_vm->isDOS() && color != kTransparent)
+		return _vm->_dosGraphics.paletteColor(color);
+	const uint16 value = _panelColors[color & 31];	// The pulsing color is the last one
 	return _vm->screenFormat().RGBToColor(((value >> 8) & 15) * 17, ((value >> 4) & 15) * 17, (value & 15) * 17);
 }
 
@@ -309,6 +370,17 @@ uint32 Interface::panelColor(byte color) const {
 void Interface::drawCounter(Graphics::ManagedSurface &screen) const {
 	enum { kSize = 16, kSpriteSize = 64, kLeft = 284, kTop = 32 };
 	const int time = _vm->getVar(kVarInvisible) & 0xff;
+	if (time && _vm->isDOS()) {
+		const uint kFirstDigit = 53;
+		for (int digit = 0; digit < 2 && kFirstDigit + 10 <= _dosCursors.size(); ++digit) {
+			const Frame &frame = _dosCursors[kFirstDigit + MIN((time >> (digit ? 0 : 4)) & 15, 9)];
+			for (uint i = 0; i < frame.pixels.size(); ++i) {
+				if (frame.pixels[i] != kTransparent)
+					screen.setPixel(kLeft + digit * kSize + i % frame.width, kTop + i / frame.width, _vm->_dosGraphics.paletteColor(frame.pixels[i]));
+			}
+		}
+		return;
+	}
 	if (!time || _graphics.size() < kDigits + 10 * 2 * kSpriteSize)
 		return;
 	for (int digit = 0; digit < 2; ++digit) {
@@ -454,7 +526,10 @@ bool Interface::chooseItem(uint32 routine) {
 		button.routine = isScroll ? (uint32)kScrollItems : routine;
 		button.text = isScroll ? (int)kTextScroll : itemName(slot);
 		_buttons.push_back(button);
-		unpackPlanes(_icons, (isScroll ? 0 : itemIcon(slot)) * kIconSize, 24, 24, x, kTop);
+		if (_vm->isDOS())
+			drawPicture(_dosItems, isScroll ? 0 : itemIcon(slot), x, kTop);
+		else
+			unpackPlanes(_icons, (isScroll ? 0 : itemIcon(slot)) * kIconSize, 24, 24, x, kTop);
 		if (isScroll)
 			break;
 	}
@@ -509,10 +584,20 @@ void Interface::showItem() {
 		}
 	}
 
+	if (_vm->isDOS() && icon < (int)_dosItems.size()) {
+		const Frame &frame = _dosItems[icon];
+		for (int y = 1; y < frame.height - 1; ++y) {
+			for (int x = 1; x < frame.width - 1; ++x) {
+				const int left = kPictureX + x * 2, top = kPictureY + (y - 1) * 2;
+				panel.fill(Common::Rect(left, top, left + 2, top + 2), frame.pixels[y * frame.width + x]);
+			}
+		}
+	}
+
 	const byte *text = _vm->_text.itemDescription(icon);
 	while (text) {
 		panel.fill(area, 0);
-		text = _vm->_text.print(panel, text, area, 13 * 8, 1, kLinesPerPage);
+		text = _vm->_text.print(panel, text, area, 13 * 8, panelColorNum(1), kLinesPerPage);
 		if (text && !_vm->waitForClick())
 			break;
 	}
@@ -1407,7 +1492,7 @@ void Interface::speak(int num, bool tail) {
 
 /** Draw a speech bubble for the target. Returns the text */
 const byte *Interface::drawSpeech(int num, bool tail) {
-	enum { kBubbleColor = 25 };
+	const byte kBubbleColor = _vm->isDOS() ? 6 : 25;	// Both versions have the same one in the shapes
 	const TextBox box = placeText(num, true);
 	const Bitmap canvas(_vm->_canvas, kScreenWidth, kScreenHeight);
 	const Common::Rect area(box.x * 8, box.y * 8, (box.x + box.width) * 8, box.y * 8 + box.height);
@@ -1454,6 +1539,11 @@ const byte *Interface::drawSpeech(int num, bool tail) {
 
 /** Draw a part of a speech bubble: five bit planes and a mask */
 void Interface::drawShape(int num, int left, int top) {
+	if (_vm->isDOS()) {
+		if (num < (int)_dosWindow.size())
+			_vm->_dosGraphics.drawOver(_vm->_canvas, _dosWindow[num], left, top);
+		return;
+	}
 	const uint pos = kBubbleShapes + num * 48;
 	if (pos + 48 > _graphics.size())
 		return;
@@ -1520,6 +1610,15 @@ void Interface::startTalking() {
 void Interface::drawFaceFrame(int left) {
 	if (_facesHidden)
 		return;
+	if (_vm->isDOS()) {
+		for (int y = 0; y < kFaceFrameSize; ++y) {
+			for (int x = 0; x < kFaceFrameSize; ++x) {
+				if (_dosFaceFrame[y * kFaceFrameSize + x] == 1)
+					_vm->_canvas[(kFaceFrameTop + y) * kScreenWidth + left + x] |= 32;
+			}
+		}
+		return;
+	}
 	const byte *mask = &_faces[kMouthShapes * kFaceBytes];
 	for (int y = 0; y < kFaceFrameSize; ++y) {
 		for (int x = 0; x < kFaceFrameSize; ++x) {
@@ -1532,8 +1631,14 @@ void Interface::drawFaceFrame(int left) {
 void Interface::drawFace(int shape) {
 	if (_facesHidden)
 		return;
-	const byte *data = &_faces[shape * kFaceBytes];
 	const int left = (_heroOnRight ? kSpeakerFrameLeft : kHeroFrameLeft) + 16;
+	if (_vm->isDOS()) {
+		const uint kFirstFace = 28;
+		if (kFirstFace + shape < _dosWindow.size())
+			_vm->_dosGraphics.drawOver(_vm->_canvas, _dosWindow[kFirstFace + shape], left, kFaceTop, _heroOnRight);
+		return;
+	}
+	const byte *data = &_faces[shape * kFaceBytes];
 	const Bitmap canvas(_vm->_canvas, kScreenWidth, kScreenHeight);
 	for (int y = 0; y < kFaceSize; ++y) {
 		for (int x = 0; x < kFaceSize; ++x) {
@@ -1549,6 +1654,10 @@ void Interface::drawFace(int shape) {
 
 /** The others are normal sprites */
 void Interface::drawSpeaker(uint32 frames, int shape) {
+	if (_vm->isDOS()) {
+		_vm->_dosGraphics.drawFrameOver(_vm->_canvas, _vm->readWord(frames + shape * 2), kSpeakerFrameLeft + 16, kFaceTop);
+		return;
+	}
 	const Frame *frame = _vm->_sprites.get(_vm->readWord(frames + shape * 2));
 	if (!frame)
 		return;
@@ -1621,7 +1730,10 @@ uint32 Interface::chooseLine(uint32 list) {
 	enum { kLines = 4, kLineHeight = 11, kLineWidth = 37 * 8, kChoiceColor = 19, kLineSize = 12 };
 	uint32 lines[kLines];
 	int count = 0;
-	unpackPlanes(unpackRNC(_graphics, kDialogPanel), 0, kPanelWidth, 48, 0, kPanelTop);
+	if (_vm->isDOS())
+		drawPicture(_dosPanels, 1, 0, kPanelTop);
+	else
+		unpackPlanes(unpackRNC(_graphics, kDialogPanel), 0, kPanelWidth, 48, 0, kPanelTop);
 	const Bitmap panel(&_panel[0], kPanelWidth, kPanelHeight);
 	_buttons.clear();
 	_highlighted = -1;
@@ -1630,11 +1742,11 @@ uint32 Interface::chooseLine(uint32 list) {
 		const uint32 line = list + i * kLineSize;
 		if (!_vm->testFlag((int16)_vm->readWord(line + 8)))
 			continue;
-		const int top = kPanelTop + 4 + count * kLineHeight;
+		const int top = kPanelTop + (_vm->isDOS() ? 6 : 4) + count * kLineHeight;	// The frames are lower there
 		const Common::Rect area(8, top, 8 + kLineWidth, top + 8);
 		const byte *text = skipPrefix(_vm->_text.get(_vm->readWord(line) | TextManager::kSceneText));
-		if (_vm->_text.print(panel, text, area, kLineWidth, kChoiceColor, 0))
-			_vm->_text.print(panel, (const byte *)"...", Common::Rect(area.right - 2, top, area.right + 14, top + 8), 16, kChoiceColor);
+		if (_vm->_text.print(panel, text, area, kLineWidth, panelColorNum(kChoiceColor), 0))
+			_vm->_text.print(panel, (const byte *)"...", Common::Rect(area.right - 2, top, area.right + 14, top + 8), 16, panelColorNum(kChoiceColor));
 
 		Button button;
 		button.area = Common::Rect(6, top - 1, 6 + 309, top + 8);
@@ -1771,6 +1883,9 @@ void Interface::enterCode(uint32 code, int action) {
 
 	resetCursor();
 	_vm->setVarByte(kVarPanelOpen, 0xff);
+	const uint kDosKeypad = 18;
+	if (_vm->isDOS() && kDosKeypad < _dosStatic.size())
+		_vm->_dosGraphics.drawOver(_vm->_canvas, _dosStatic[kDosKeypad], left, top);
 	for (int y = 0; y < kHeight && data.size() >= planeSize * kPlanes; ++y) {
 		for (int x = 0; x < kWidth; ++x) {
 			byte color = 0;

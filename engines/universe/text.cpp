@@ -22,6 +22,7 @@
 #include "common/endian.h"
 #include "common/str.h"
 #include "common/textconsole.h"
+#include "universe/dosgraphics.h"
 #include "universe/text.h"
 
 namespace Universe {
@@ -103,6 +104,81 @@ void TextManager::loadScene(const SceneData &scene) {
 	_originalScene = _scene;
 }
 
+static const char *const kDosLanguages[] = { "ENG", "FRE", "GER", "ITA" };
+
+/** The same texts, but after a list of positions that are only 16 bits long. Empty if they are not valid */
+static ByteArray readDosTexts(DosArchive &archive, const char *name, int language) {
+	// Scenes without texts have no file
+	const Common::String fileName = Common::String::format("%s.%s", name, kDosLanguages[language]);
+	const ByteArray data = archive.contains(fileName) ? archive.read(fileName) : ByteArray();
+	// The first text in the file follows the list, but need not be the first one of the list
+	uint listSize = data.size() & ~1;
+	for (uint pos = 0; pos + 2 <= listSize; pos += 2) {
+		const uint start = READ_LE_UINT16(&data[pos]);
+		if (start)
+			listSize = MIN(listSize, start & ~1);
+	}
+	ByteArray result;
+	if (!listSize)
+		return result;
+	result.resize(data.size() + listSize);
+	for (uint pos = 0; pos < listSize; pos += 2) {
+		const uint start = READ_LE_UINT16(&data[pos]);
+		WRITE_BE_UINT32(&result[pos * 2], start ? start + listSize : 0);
+	}
+	memcpy(&result[listSize * 2], &data[listSize], data.size() - listSize);
+	return result;
+}
+
+bool TextManager::loadDos(DosArchive &archive, DosGraphics &graphics, Common::Language language) {
+	_language = languageNumber(language);
+	_general = readDosTexts(archive, "ALL", _language);
+	_items = readDosTexts(archive, "ICONS", _language);
+	if (_general.empty() || _items.empty())
+		return false;
+	terminate(_general);
+	terminate(_items);
+
+	// There are no bold letters
+	static const char *const kFiles[] = { "FONT.MCV", "M_FONT.MCV" };
+	_dosGlyphs.clear();
+	_dosGlyphs.resize(ARRAYSIZE(kFonts) * kGlyphCount * kGlyphSize);
+	for (int i = 0; i < ARRAYSIZE(kFiles); ++i) {
+		Common::Array<Frame> glyphs;
+		if (!graphics.loadPictures(kFiles[i], glyphs))
+			return false;
+		for (uint num = 1; num < glyphs.size() && num <= kGlyphCount; ++num) {	// The first one is the space
+			const Frame &glyph = glyphs[num];
+			for (int y = 0; y < MIN<int>(glyph.height, kGlyphSize); ++y) {
+				byte row = 0;
+				for (int x = 0; x < MIN<int>(glyph.width, 8); ++x) {
+					if (glyph.pixels[y * glyph.width + x] != kTransparent)
+						row |= 0x80 >> x;
+				}
+				const uint pos = (num - 1) * kGlyphSize + y, fontSize = kGlyphCount * kGlyphSize;
+				_dosGlyphs[i * 2 * fontSize + pos] = row;
+				_dosGlyphs[(i * 2 + 1) * fontSize + pos] = row | (row >> 1);
+			}
+		}
+	}
+	return true;
+}
+
+void TextManager::loadDosScene(DosArchive &archive, int num) {
+	_scene = readDosTexts(archive, Common::String::format("TEXT%02d", num).c_str(), _language);
+	if (!_scene.empty())
+		terminate(_scene);
+	_originalScene = _scene;
+}
+
+byte TextManager::glyphRow(int font, byte c, int row) const {
+	const uint pos = (c - 33) * kGlyphSize + row;
+	if (!_dosGlyphs.empty())
+		return c >= 33 && c - 33 < kGlyphCount ? _dosGlyphs[font * kGlyphCount * kGlyphSize + pos] : 0;
+	const uint16 rows = _exe.word(kFonts[font] + (pos & ~1));
+	return (pos & 1) ? rows & 0xff : rows >> 8;
+}
+
 const byte *TextManager::get(int num) const {
 	return textAt((num & kSceneText) ? _scene : _general, num & 0x7fff);
 }
@@ -136,12 +212,9 @@ Common::String TextManager::capitals(int num) const {
 /** The width follows from the lowest column used by the shape */
 int TextManager::glyphWidth(int font, byte c) const {
 	// Both bold fonts use the widths of the normal ones
-	const uint32 glyph = kFonts[font & 2] + (c - 33) * 8;
 	uint columns = 0;
-	for (int y = 0; y < 8; y += 2) {
-		const uint16 rows = _exe.word(glyph + y);
-		columns |= (rows >> 8) | (rows & 0xff);
-	}
+	for (int y = 0; y < kGlyphSize; ++y)
+		columns |= glyphRow(font & 2, c, y);
 	int empty = 0;
 	while (empty < 8 && !(columns & (1 << empty)))
 		++empty;
@@ -151,10 +224,8 @@ int TextManager::glyphWidth(int font, byte c) const {
 int TextManager::drawChar(const Bitmap &bitmap, int font, byte c, int x, int y, byte color) const {
 	if (c < 33 || c - 33 >= kGlyphCount)
 		return 0;
-	const uint32 glyph = kFonts[font] + (c - 33) * 8;
-	for (int row = 0; row < 8; ++row) {
-		const uint16 rows = _exe.word(glyph + (row & ~1));
-		const byte bits = (row & 1) ? rows & 0xff : rows >> 8;
+	for (int row = 0; row < kGlyphSize; ++row) {
+		const byte bits = glyphRow(font, c, row);
 		for (int i = 0; i < 8; ++i) {
 			if (bits & (0x80 >> i))
 				bitmap.plot(x + 1 + i, y + row, color);

@@ -52,7 +52,9 @@ bool Terminal::call(uint32 address) {
 }
 
 void Terminal::open(uint32 list, bool hasOptions) {
-	const ByteArray picture = unpackRNC(loadPackedFile("FMEM.PAK"), kTerminalPicture);
+	if (_vm->isDOS() && _dosPicture.empty())
+		_vm->_dosGraphics.loadPictures("SMALLMON.MCV", _dosPicture);
+	const ByteArray picture = _vm->isDOS() ? ByteArray() : unpackRNC(loadPackedFile("FMEM.PAK"), kTerminalPicture);
 	for (uint i = 0; i < sizeof(_pixels) && picture.size() >= sizeof(_pixels) / 8 * 6; ++i) {
 		_pixels[i] = 0;
 		for (int p = 0; p < 6; ++p)
@@ -313,9 +315,16 @@ void Terminal::update() {
 void Terminal::draw(byte *canvas) const {
 	if (!_open)
 		return;
+	for (uint i = 0, left = kLeft; i < _dosPicture.size(); left += _dosPicture[i++].width)
+		_vm->_dosGraphics.drawOver(canvas, _dosPicture[i], left, kTop);
 	for (int y = 0; y < kHeight; ++y)
-		memcpy(&canvas[(kTop + y) * kScreenWidth + kLeft], &_pixels[y * kWidth], kWidth);
-	const Frame *frame = _vm->_sprites.get(_frame);
+		for (int x = 0; x < kWidth; ++x) {
+			if (_dosPicture.empty() || _pixels[y * kWidth + x])
+				canvas[(kTop + y) * kScreenWidth + kLeft + x] = _pixels[y * kWidth + x];
+		}
+	if (_vm->isDOS() && _frame >= 0)
+		_vm->_dosGraphics.drawFrameOver(canvas, _frame, _framePos.x, _framePos.y);
+	const Frame *frame = _vm->isDOS() ? nullptr : _vm->_sprites.get(_frame);
 	for (int y = 0; frame && y < frame->height; ++y) {
 		for (int x = 0; x < frame->width; ++x) {
 			const byte color = frame->pixels[y * frame->width + x];

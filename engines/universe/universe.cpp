@@ -54,7 +54,7 @@ static const Common::KeyCode kKeyCodes[] = {
 };
 
 UniverseEngine::UniverseEngine(OSystem *syst, const ADGameDescription *gameDesc) : Engine(syst),
-	_gameDescription(gameDesc), _randomSource("Universe"), _logic(nullptr), _sceneNum(0), _nextScene(0), _waiting(0),
+	_gameDescription(gameDesc), _randomSource("Universe"), _logic(nullptr), _sceneNum(0), _nextScene(0), _animationsPos(0), _waiting(0),
 	_loadStream(nullptr), _loadScene(0), _loadVersion(0), _wearsSuit(false), _gameFrameEnd(0), _gameOver(), _won(false), _finished(false),
 	_brightness(kFullBrightness), _isVanishing(false),
 	_leftClick(false), _rightClick(false), _escapePressed(false),
@@ -311,25 +311,36 @@ void UniverseEngine::placeHero() {
 
 /** Load everything that does not depend on what has happened in the game */
 bool UniverseEngine::loadSceneFiles(int num) {
-	if (!_scene.load(_exe, num))
+	if (!(isDOS() ? _scene.loadDos(_dosGraphics.archive(), num) : _scene.load(_exe, num)))
 		return false;
 
 	_sceneNum = num;
 	_missingRoutines.clear();
 	delete _logic;
 	_logic = SceneLogic::create(this, num);
-	_text.loadScene(_scene);
+	if (isDOS()) {
+		_text.loadDosScene(_dosGraphics.archive(), num);
+		if (!_dosGraphics.openScene(num))
+			return false;
+	} else {
+		_text.loadScene(_scene);
+	}
 
-	if (!_palette.load(_scene.file(), _scene.filePos(_scene.headerLong(0)), _screen.format))
+	if (!loadPalette(_scene.headerLong(0)))
 		warning("Scene %d has no valid palette", num);
 	const bool hasPicture = _scene.headerLong(0x0c) || _scene.headerLong(0x14);
-	if (!_background.load(_scene, _scene.headerLong(0x14)) && hasPicture)
+	if (!loadBackground(_scene.headerLong(0x14)) && hasPicture)
 		warning("Scene %d has no valid background", num);
 	if (_scene.headerLong(0x36))
 		mirrorBackground(_scene.headerLong(0x36));
 
-	_animations.load(_scene.headerLong(0x04) ? unpackRNC(_scene.file(), _scene.filePos(_scene.headerLong(0x04))) : ByteArray());
+	_animations.load(_scene.headerLong(0x04) || isDOS() ? loadAnimations(0) : ByteArray());
 
+	if (isDOS()) {
+		if (!_dosGraphics.loadSprites(0, kHeroFrames, _sprites))
+			warning("Scene %d has no valid sprites", num);
+		return true;
+	}
 	ByteArray sprites;
 	const uint32 spritePos = _scene.filePos(_scene.headerLong(0x08));
 	if (_scene.headerLong(0x08)) {
@@ -341,6 +352,60 @@ bool UniverseEngine::loadSceneFiles(int num) {
 		warning("Scene %d has no valid sprites", num);
 
 	return true;
+}
+
+/** The position is the one after the block of the scene, also for the DOS version */
+bool UniverseEngine::loadPalette(uint32 pos) {
+	if (isDOS())
+		return _dosGraphics.loadPalette(pos, _palette, _screen.format);
+	return _palette.load(_scene.file(), _scene.filePos(pos), _screen.format) != 0;
+}
+
+/** Load one of the pictures of the scene */
+bool UniverseEngine::loadPicture(uint32 pos) {
+	return isDOS() ? _dosGraphics.loadBackground(pos, _background) : _background.loadPicture(_scene, pos);
+}
+
+/** Load a screen of a large scene by its map, or the usual picture if there is none */
+bool UniverseEngine::loadBackground(uint32 map) {
+	if (isDOS())
+		return map ? _dosGraphics.loadScreen(map, _background) : _dosGraphics.loadBackground(0, _background);
+	return _background.load(_scene, map);
+}
+
+/** Load sprites that replace those after the first ones */
+bool UniverseEngine::loadSprites(uint32 pos, uint first) {
+	if (isDOS())
+		return _dosGraphics.loadSprites(pos, first, _sprites);
+	return _sprites.append(unpackRNC(_scene.file(), _scene.filePos(pos)), first);
+}
+
+/** Load a list of background animations, or the first one of the scene */
+ByteArray UniverseEngine::loadAnimations(uint32 pos) {
+	if (!isDOS())
+		return unpackRNC(_scene.file(), _scene.filePos(pos ? pos : _scene.headerLong(0x04)));
+	_animationsPos = pos;
+	ByteArray list = makeDosAnimations(_sceneNum, pos, BackgroundAnimations::kBase);
+	if (!_dosGraphics.loadAnimations(pos, list))
+		warning("Scene %d has no valid animations at %d", _sceneNum, pos);
+	return list;
+}
+
+void UniverseEngine::mirrorSprite(uint num) {
+	_sprites.mirror(num);
+	if (isDOS())
+		_dosGraphics.mirrorSprite(num);
+}
+
+/** Draw something behind the objects. In the DOS version, black shows where the sky is */
+void UniverseEngine::drawStar(int pos, byte color) {
+	if (!isDOS()) {
+		_canvas[pos] |= color;
+		return;
+	}
+	byte &pixel = _dosGraphics.canvas()[pos];
+	if (!pixel || pixel == DosGraphics::sceneColor(0))
+		pixel = _dosGraphics.nearestColor(DosGraphics::sceneColor(color));
 }
 
 bool UniverseEngine::loadScene(int num) {
@@ -506,7 +571,7 @@ void UniverseEngine::showScreen(int num, uint32 map, uint32 objectList, uint32 h
 	setVar(kVarScreen, num);
 	setVarLong(kVarObjectList, objectList);
 	setVarLong(kVarHotspots, hotspots);
-	if (!_background.load(_scene, map))
+	if (!loadBackground(map))
 		warning("Screen %d of scene %d has no valid background", num, _sceneNum);
 	_objects.spawnSceneObjects();
 	scrollObjects(num, -1);
@@ -699,6 +764,10 @@ void UniverseEngine::animateBackground() {
 				writeWord(wait, (getRandomNumber(0xffff) & mask) + readWord(entry + 12));
 		}
 
+		if (isDOS()) {
+			_dosGraphics.animate(animation - BackgroundAnimations::kBase, readWord(frameCounter), _background);
+			continue;
+		}
 		const uint32 frames = animation + 4;
 		uint32 strip = frames + count * 4 + readLong(frames + readWord(frameCounter) * 4);
 		while (validAddress(strip, 8) && (int16)readWord(strip) >= 0) {
@@ -723,7 +792,7 @@ void UniverseEngine::updateClothes() {
 	const bool suit = testFlag(kFlagSuit);
 	if (suit == _wearsSuit)
 		return;
-	if (_sprites.replaceHero(loadPackedFile(suit ? "BORIS2.SPR" : "BORIS.SPR")))
+	if (isDOS() ? _dosGraphics.loadHero(suit, _sprites) : _sprites.replaceHero(loadPackedFile(suit ? "BORIS2.SPR" : "BORIS.SPR")))
 		_wearsSuit = suit;
 	else
 		warning("The clothes of the hero cannot be loaded");
@@ -731,7 +800,10 @@ void UniverseEngine::updateClothes() {
 
 void UniverseEngine::drawObjects() {
 	animateBackground();
-	memcpy(_canvas, _background._pixels, sizeof(_canvas));
+	if (isDOS())
+		_dosGraphics.startFrame(_canvas, _background._pixels);
+	else
+		memcpy(_canvas, _background._pixels, sizeof(_canvas));
 	_logic->drawBehindObjects();
 	_objects.drawAndUpdate();
 }
@@ -793,7 +865,15 @@ void UniverseEngine::present() {
 	for (int y = 0; y < kDisplayHeight; ++y) {
 		for (int x = 0; x < kScreenWidth; ++x) {
 			const int src = x + shift;
-			_screen.setPixel(x, y, y < kScreenHeight && src < kScreenWidth ? _palette.get(y, line[y * kScreenWidth + src]) : 0);
+			uint32 color = 0;
+			if (y < kScreenHeight && src < kScreenWidth) {
+				const int pos = y * kScreenWidth + src;
+				if (isDOS() && (line[pos] & (DosGraphics::kReplaced | DosGraphics::kOverlay)))
+					color = _dosGraphics.color(pos, line[pos]);
+				else
+					color = _palette.get(y, line[pos]);
+			}
+			_screen.setPixel(x, y, color);
 		}
 	}
 	_interface.drawCounter(_screen);
@@ -960,11 +1040,17 @@ Common::Error UniverseEngine::run() {
 	_screen.create(kScreenWidth, kDisplayHeight, format);
 	setDebugger(new Console(this));
 
-	if (!_exe.load(isCD32()) || !_sprites.append(loadPackedFile("BORIS.SPR"), 0) || _sprites.size() != kHeroFrames
-			|| !_text.load(_gameDescription->language) || !_interface.load())
+	if (isDOS()) {
+		if (!_dosGraphics.open() || !_exe.loadDos() || !_dosGraphics.loadHero(false, _sprites)
+				|| !_text.loadDos(_dosGraphics.archive(), _dosGraphics, _gameDescription->language) || !_interface.loadDos(_dosGraphics))
+			return Common::kReadingFailed;
+	} else if (!_exe.load(isCD32()) || !_sprites.append(loadPackedFile("BORIS.SPR"), 0) || _sprites.size() != kHeroFrames
+			|| !_text.load(_gameDescription->language) || !_interface.load()) {
 		return Common::kReadingFailed;
+	}
 
-	// The CD32 version has no other music. For the floppy version, the extra path may lead to the tracks
+	// The CD32 version has no other music. For the others, the extra path may lead to the tracks. The DOS version
+	// has its own music in a program, which is not supported. It uses the files of the floppy version if there are any
 	const uint kFirstAudioTrack = 2, kLastAudioTrack = 24;
 	const bool hasTracks = existExtractedCDAudioFiles(kFirstAudioTrack) && existExtractedCDAudioFiles(kLastAudioTrack);
 	_music.setFromCD(hasTracks || isCD32());
@@ -984,7 +1070,7 @@ Common::Error UniverseEngine::run() {
 		return Common::kNoError;
 	}
 	const int slot = ConfMan.hasKey("save_slot") ? ConfMan.getInt("save_slot") : -1;
-	if (slot < 0 && !ConfMan.hasKey("boot_param")) {
+	if (slot < 0 && !ConfMan.hasKey("boot_param") && !isDOS()) {
 		Common::ScopedPtr<Story> story(new Story(this));
 		setVarByte(kVarCursorHidden, 0xff);
 		story->showIntro(_gameDescription->language);

@@ -51,7 +51,8 @@ struct Target {
 /** The icons at the bottom of the screen, the cursor, the inventory and texts on screen */
 class Interface {
 public:
-	enum { kTextColor = 24 };
+	void drawPicture(const Common::Array<Frame> &pictures, uint num, int left, int top);
+	enum { kTextColor = 24, kPulsingColor = 31 };
 
 	enum {
 		kPanelWidth = 320, kPanelHeight = 224, kPanelTop = 176,
@@ -85,6 +86,11 @@ private:
 	ByteArray _cursors, _hand;
 	ByteArray _panel;	// Color numbers of the picture with the panel
 	uint16 _panelColors[32];
+	// The same of the DOS version
+	Common::Array<Frame> _dosPanels, _dosButtons, _dosItems, _dosCursors;
+	Common::Array<Frame> _dosWindow;	// Parts of speech bubbles and faces of Boris
+	Common::Array<Frame> _dosStatic;	// Has the keypad
+	ByteArray _dosFaceFrame;
 	Common::Array<Button> _buttons;
 	int _hover, _highlighted;
 	bool _panelVisible, _fullPanel;
@@ -106,6 +112,8 @@ private:
 	ByteArray _faces;	// Boris while he talks, and the frame around him
 
 	// Graphics
+	/** Color 1 is white and the last one pulses */
+	byte panelColorNum(byte color) const;
 	void drawButtons(uint32 icons);
 	void clearPanel();
 	void outline(int num, byte color);
@@ -165,6 +173,7 @@ public:
 	Interface(UniverseEngine *vm);
 
 	bool load();
+	bool loadDos(DosGraphics &graphics);
 	/** Close everything after loading a game */
 	void reset();
 	/** One step of the mode the player has chosen and of the panel */

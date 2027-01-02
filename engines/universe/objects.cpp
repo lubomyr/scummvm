@@ -203,6 +203,12 @@ const Frame *ObjectManager::frameOf(const Object &obj) const {
  */
 void ObjectManager::scaleHero(int level) {
 	const uint32 kScaleTable = 0x58a8;
+	if (_vm->isDOS()) {
+		_vm->_dosGraphics.setHero(hero().get(Object::kFrame), level ? 49 - (level * 3 + 1) / 2 : 0);
+		_heroFrame = _vm->_dosGraphics.heroShape();
+		return;
+	}
+
 	const Frame *src = _vm->_sprites.get(hero().get(Object::kFrame));
 	const uint32 entry = _vm->readLong(kScaleTable + level * 4);
 	_heroFrame = src ? *src : Frame();
@@ -303,7 +309,8 @@ void ObjectManager::updateHero() {
 	obj.set(Object::kDepth, depth);
 
 	// Move the feet towards the vanishing point
-	const int feet = _vm->projectY(_vm->getVar(kVarHeroY) + (_vm->readLong(0x58a8 + level * 4) ? 48 : _heroHeight), depth);
+	const bool isScaled = _vm->isDOS() ? level > 0 : _vm->readLong(0x58a8 + level * 4) != 0;
+	const int feet = _vm->projectY(_vm->getVar(kVarHeroY) + (isScaled ? 48 : _heroHeight), depth);
 	obj.set(Object::kY, feet - _heroHeight);
 
 	_vm->setVar(kVarHeroFeetX, obj.get(Object::kX) + 20);
@@ -379,6 +386,13 @@ void ObjectManager::draw(const Object &obj) {
 	const bool invisible = &obj == &hero() && obj.hasFlag(Object::kShadow);
 	if (invisible && !(_vm->getVar(kVarInvisible) & 0x200))
 		return;
+	if (_vm->isDOS() && !obj.hasFlag(Object::kSilhouette)) {
+		_vm->_dosGraphics.draw(_vm->_canvas, obj.get(Object::kFrame), *frame, obj.hasFlag(Object::kIsHero), left, top,
+			obj.hasFlag(Object::kBehindFar) ? _vm->_background._farMask : nullptr, obj.hasFlag(Object::kOpaque),
+			obj.hasFlag(Object::kLeavesTrail) ? _vm->_background._pixels : nullptr,
+			invisible ? DosGraphics::kInvisible : obj.hasFlag(Object::kShadow) ? DosGraphics::kShadow : DosGraphics::kNormal);
+		return;
+	}
 	for (int y = MAX(0, -top); y < frame->height && top + y < kScreenHeight; ++y) {
 		// From right to left, as the invisible hero moves the picture behind him to the right
 		for (int x = MIN<int>(frame->width, kScreenWidth - left) - 1; x >= MAX(0, -left); --x) {

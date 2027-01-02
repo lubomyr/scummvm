@@ -24,6 +24,7 @@
 
 #include "common/array.h"
 #include "common/rect.h"
+#include "universe/graphics.h"
 #include "universe/resource.h"
 #include "universe/text.h"
 
@@ -34,6 +35,7 @@ class UniverseEngine;
 /** Screens of computers and signs in the game, which print their texts letter by letter */
 class Terminal {
 private:
+	Common::Array<Frame> _dosPicture;	// Two parts next to each other
 	enum { kWidth = 144, kHeight = 128, kLeft = 80, kTop = 32, kTextLeft = 16, kTextTop = 14, kTextWidth = 108, kTextHeight = 96 };
 
 	/** A line of text that the player can click on */
